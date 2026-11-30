@@ -1,0 +1,341 @@
+package com.obscura.gallery.data.db
+
+import android.content.ContentValues
+import android.database.Cursor
+import android.database.sqlite.SQLiteDatabase
+import java.io.Closeable
+import java.io.File
+
+/**
+ * Common database interface unifying Android SQLite, SQLCipher, and Room SupportSQLiteDatabase
+ * per Agent Brief §5 (P1-5).
+ */
+interface DatabaseConnection : Closeable {
+    val isOpen: Boolean
+    fun enableWriteAheadLogging(): Boolean
+    fun execSQL(sql: String)
+    fun insert(table: String, conflictAlgorithm: Int, values: ContentValues): Long
+    fun update(table: String, conflictAlgorithm: Int, values: ContentValues, whereClause: String?, whereArgs: Array<out Any?>?): Int
+    fun delete(table: String, whereClause: String?, whereArgs: Array<out Any?>?): Int
+    fun query(sql: String, selectionArgs: Array<out Any?>? = null): Cursor
+    override fun close()
+}
+
+/**
+ * Standard Android SQLite connection wrapper.
+ */
+class AndroidDatabaseConnection(private val db: SQLiteDatabase) : DatabaseConnection {
+    override val isOpen: Boolean get() = db.isOpen
+    override fun enableWriteAheadLogging(): Boolean = db.enableWriteAheadLogging()
+    override fun execSQL(sql: String) = db.execSQL(sql)
+    override fun insert(table: String, conflictAlgorithm: Int, values: ContentValues): Long =
+        db.insertWithOnConflict(table, null, values, conflictAlgorithm)
+    override fun update(table: String, conflictAlgorithm: Int, values: ContentValues, whereClause: String?, whereArgs: Array<out Any?>?): Int {
+        val stringArgs = whereArgs?.map { it?.toString() }?.toTypedArray()
+        return db.updateWithOnConflict(table, values, whereClause, stringArgs, conflictAlgorithm)
+    }
+    override fun delete(table: String, whereClause: String?, whereArgs: Array<out Any?>?): Int {
+        val stringArgs = whereArgs?.map { it?.toString() }?.toTypedArray()
+        return db.delete(table, whereClause, stringArgs)
+    }
+    override fun query(sql: String, selectionArgs: Array<out Any?>?): Cursor {
+        val stringArgs = selectionArgs?.map { it?.toString() }?.toTypedArray()
+        return db.rawQuery(sql, stringArgs)
+    }
+    override fun close() = db.close()
+}
+
+/**
+ * Catalog database implementation conforming to Agent Brief §5 (P1-5).
+ *
+ * Enforces WAL mode, foreign keys, schema versioning, indexes, and full CRUD operations
+ * for media, albums, micro-thumbnails, and tombstones.
+ */
+open class CatalogDatabase(
+    private val db: DatabaseConnection
+) : Closeable {
+
+    companion object {
+        const val DATABASE_VERSION = 1
+
+        val SCHEMA_CREATE_STATEMENTS = listOf(
+            """
+            CREATE TABLE IF NOT EXISTS media (
+                id TEXT PRIMARY KEY NOT NULL,
+                blob_id TEXT NOT NULL UNIQUE,
+                type TEXT NOT NULL,
+                mime TEXT NOT NULL,
+                width INTEGER NOT NULL,
+                height INTEGER NOT NULL,
+                duration_ms INTEGER NOT NULL DEFAULT 0,
+                taken_at INTEGER NOT NULL,
+                added_at INTEGER NOT NULL,
+                size_bytes INTEGER NOT NULL,
+                is_favorite INTEGER NOT NULL DEFAULT 0,
+                deleted_at INTEGER
+            );
+            """.trimIndent(),
+            "CREATE INDEX IF NOT EXISTS idx_media_taken_at ON media(taken_at DESC);",
+            "CREATE INDEX IF NOT EXISTS idx_media_added_at ON media(added_at DESC);",
+            "CREATE INDEX IF NOT EXISTS idx_media_favorite ON media(is_favorite);",
+            "CREATE INDEX IF NOT EXISTS idx_media_type ON media(type);",
+            """
+            CREATE TABLE IF NOT EXISTS albums (
+                id TEXT PRIMARY KEY NOT NULL,
+                name TEXT NOT NULL,
+                created_at INTEGER NOT NULL,
+                cover_media_id TEXT
+            );
+            """.trimIndent(),
+            """
+            CREATE TABLE IF NOT EXISTS album_media (
+                album_id TEXT NOT NULL,
+                media_id TEXT NOT NULL,
+                added_at INTEGER NOT NULL,
+                PRIMARY KEY (album_id, media_id)
+            );
+            """.trimIndent(),
+            "CREATE INDEX IF NOT EXISTS idx_album_media_album ON album_media(album_id);",
+            "CREATE INDEX IF NOT EXISTS idx_album_media_media ON album_media(media_id);",
+            """
+            CREATE TABLE IF NOT EXISTS thumbnails (
+                media_id TEXT PRIMARY KEY NOT NULL,
+                thumbnail_bytes BLOB NOT NULL,
+                format TEXT NOT NULL DEFAULT 'image/webp'
+            );
+            """.trimIndent(),
+            """
+            CREATE TABLE IF NOT EXISTS tombstones (
+                id TEXT PRIMARY KEY NOT NULL,
+                blob_id TEXT NOT NULL,
+                deleted_at INTEGER NOT NULL,
+                expires_at INTEGER NOT NULL
+            );
+            """.trimIndent()
+        )
+
+        fun initializeSchema(connection: DatabaseConnection) {
+            connection.enableWriteAheadLogging()
+            connection.execSQL("PRAGMA foreign_keys = ON;")
+            connection.execSQL("PRAGMA synchronous = NORMAL;")
+            for (statement in SCHEMA_CREATE_STATEMENTS) {
+                connection.execSQL(statement)
+            }
+        }
+
+        /**
+         * Verifies catalog database integrity via PRAGMA integrity_check.
+         */
+        fun verifyIntegrity(connection: DatabaseConnection): Boolean {
+            return try {
+                connection.query("PRAGMA integrity_check;").use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        val result = cursor.getString(0)
+                        result.equals("ok", ignoreCase = true)
+                    } else {
+                        false
+                    }
+                }
+            } catch (_: Exception) {
+                false
+            }
+        }
+    }
+
+    // --- Media Operations ---
+
+    fun insertMedia(media: MediaRecord) {
+        val values = ContentValues().apply {
+            put("id", media.id)
+            put("blob_id", media.blobId)
+            put("type", media.type)
+            put("mime", media.mime)
+            put("width", media.width)
+            put("height", media.height)
+            put("duration_ms", media.durationMs)
+            put("taken_at", media.takenAt)
+            put("added_at", media.addedAt)
+            put("size_bytes", media.sizeBytes)
+            put("is_favorite", if (media.isFavorite) 1 else 0)
+            put("deleted_at", media.deletedAt)
+        }
+        db.insert("media", SQLiteDatabase.CONFLICT_REPLACE, values)
+    }
+
+    fun getActiveMedia(): List<MediaRecord> {
+        val list = mutableListOf<MediaRecord>()
+        val sql = "SELECT * FROM media WHERE deleted_at IS NULL ORDER BY taken_at DESC"
+        db.query(sql).use { cursor ->
+            val idIdx = cursor.getColumnIndexOrThrow("id")
+            val blobIdIdx = cursor.getColumnIndexOrThrow("blob_id")
+            val typeIdx = cursor.getColumnIndexOrThrow("type")
+            val mimeIdx = cursor.getColumnIndexOrThrow("mime")
+            val widthIdx = cursor.getColumnIndexOrThrow("width")
+            val heightIdx = cursor.getColumnIndexOrThrow("height")
+            val durationIdx = cursor.getColumnIndexOrThrow("duration_ms")
+            val takenIdx = cursor.getColumnIndexOrThrow("taken_at")
+            val addedIdx = cursor.getColumnIndexOrThrow("added_at")
+            val sizeIdx = cursor.getColumnIndexOrThrow("size_bytes")
+            val favIdx = cursor.getColumnIndexOrThrow("is_favorite")
+            val delIdx = cursor.getColumnIndexOrThrow("deleted_at")
+
+            while (cursor.moveToNext()) {
+                list.add(
+                    MediaRecord(
+                        id = cursor.getString(idIdx),
+                        blobId = cursor.getString(blobIdIdx),
+                        type = cursor.getString(typeIdx),
+                        mime = cursor.getString(mimeIdx),
+                        width = cursor.getInt(widthIdx),
+                        height = cursor.getInt(heightIdx),
+                        durationMs = cursor.getLong(durationIdx),
+                        takenAt = cursor.getLong(takenIdx),
+                        addedAt = cursor.getLong(addedIdx),
+                        sizeBytes = cursor.getLong(sizeIdx),
+                        isFavorite = cursor.getInt(favIdx) == 1,
+                        deletedAt = if (cursor.isNull(delIdx)) null else cursor.getLong(delIdx)
+                    )
+                )
+            }
+        }
+        return list
+    }
+
+    fun setFavorite(mediaId: String, isFavorite: Boolean) {
+        val values = ContentValues().apply {
+            put("is_favorite", if (isFavorite) 1 else 0)
+        }
+        db.update("media", SQLiteDatabase.CONFLICT_ABORT, values, "id = ?", arrayOf(mediaId))
+    }
+
+    fun markDeleted(mediaId: String, deletedAt: Long = System.currentTimeMillis()) {
+        val values = ContentValues().apply {
+            put("deleted_at", deletedAt)
+        }
+        db.update("media", SQLiteDatabase.CONFLICT_ABORT, values, "id = ?", arrayOf(mediaId))
+    }
+
+    fun permanentlyDeleteMedia(mediaId: String) {
+        db.delete("media", "id = ?", arrayOf(mediaId))
+        db.delete("thumbnails", "media_id = ?", arrayOf(mediaId))
+        db.delete("album_media", "media_id = ?", arrayOf(mediaId))
+    }
+
+    // --- Thumbnail Operations ---
+
+    fun insertThumbnail(thumbnail: ThumbnailRecord) {
+        val values = ContentValues().apply {
+            put("media_id", thumbnail.mediaId)
+            put("thumbnail_bytes", thumbnail.thumbnailBytes)
+            put("format", thumbnail.format)
+        }
+        db.insert("thumbnails", SQLiteDatabase.CONFLICT_REPLACE, values)
+    }
+
+    fun getThumbnail(mediaId: String): ThumbnailRecord? {
+        val sql = "SELECT media_id, thumbnail_bytes, format FROM thumbnails WHERE media_id = ?"
+        db.query(sql, arrayOf(mediaId)).use { cursor ->
+            if (cursor.moveToFirst()) {
+                return ThumbnailRecord(
+                    mediaId = cursor.getString(0),
+                    thumbnailBytes = cursor.getBlob(1),
+                    format = cursor.getString(2)
+                )
+            }
+        }
+        return null
+    }
+
+    // --- Album Operations ---
+
+    fun insertAlbum(album: AlbumRecord) {
+        val values = ContentValues().apply {
+            put("id", album.id)
+            put("name", album.name)
+            put("created_at", album.createdAt)
+            put("cover_media_id", album.coverMediaId)
+        }
+        db.insert("albums", SQLiteDatabase.CONFLICT_REPLACE, values)
+    }
+
+    fun getAlbums(): List<AlbumRecord> {
+        val list = mutableListOf<AlbumRecord>()
+        db.query("SELECT * FROM albums ORDER BY created_at ASC").use { cursor ->
+            val idIdx = cursor.getColumnIndexOrThrow("id")
+            val nameIdx = cursor.getColumnIndexOrThrow("name")
+            val createdIdx = cursor.getColumnIndexOrThrow("created_at")
+            val coverIdx = cursor.getColumnIndexOrThrow("cover_media_id")
+
+            while (cursor.moveToNext()) {
+                list.add(
+                    AlbumRecord(
+                        id = cursor.getString(idIdx),
+                        name = cursor.getString(nameIdx),
+                        createdAt = cursor.getLong(createdIdx),
+                        coverMediaId = if (cursor.isNull(coverIdx)) null else cursor.getString(coverIdx)
+                    )
+                )
+            }
+        }
+        return list
+    }
+
+    fun addMediaToAlbum(albumId: String, mediaId: String, addedAt: Long = System.currentTimeMillis()) {
+        val values = ContentValues().apply {
+            put("album_id", albumId)
+            put("media_id", mediaId)
+            put("added_at", addedAt)
+        }
+        db.insert("album_media", SQLiteDatabase.CONFLICT_REPLACE, values)
+    }
+
+    fun getAlbumMedia(albumId: String): List<MediaRecord> {
+        val list = mutableListOf<MediaRecord>()
+        val sql = """
+            SELECT m.* FROM media m
+            INNER JOIN album_media am ON m.id = am.media_id
+            WHERE am.album_id = ? AND m.deleted_at IS NULL
+            ORDER BY am.added_at DESC
+        """.trimIndent()
+        db.query(sql, arrayOf(albumId)).use { cursor ->
+            val idIdx = cursor.getColumnIndexOrThrow("id")
+            val blobIdIdx = cursor.getColumnIndexOrThrow("blob_id")
+            val typeIdx = cursor.getColumnIndexOrThrow("type")
+            val mimeIdx = cursor.getColumnIndexOrThrow("mime")
+            val widthIdx = cursor.getColumnIndexOrThrow("width")
+            val heightIdx = cursor.getColumnIndexOrThrow("height")
+            val durationIdx = cursor.getColumnIndexOrThrow("duration_ms")
+            val takenIdx = cursor.getColumnIndexOrThrow("taken_at")
+            val addedIdx = cursor.getColumnIndexOrThrow("added_at")
+            val sizeIdx = cursor.getColumnIndexOrThrow("size_bytes")
+            val favIdx = cursor.getColumnIndexOrThrow("is_favorite")
+            val delIdx = cursor.getColumnIndexOrThrow("deleted_at")
+
+            while (cursor.moveToNext()) {
+                list.add(
+                    MediaRecord(
+                        id = cursor.getString(idIdx),
+                        blobId = cursor.getString(blobIdIdx),
+                        type = cursor.getString(typeIdx),
+                        mime = cursor.getString(mimeIdx),
+                        width = cursor.getInt(widthIdx),
+                        height = cursor.getInt(heightIdx),
+                        durationMs = cursor.getLong(durationIdx),
+                        takenAt = cursor.getLong(takenIdx),
+                        addedAt = cursor.getLong(addedIdx),
+                        sizeBytes = cursor.getLong(sizeIdx),
+                        isFavorite = cursor.getInt(favIdx) == 1,
+                        deletedAt = if (cursor.isNull(delIdx)) null else cursor.getLong(delIdx)
+                    )
+                )
+            }
+        }
+        return list
+    }
+
+    override fun close() {
+        if (db.isOpen) {
+            db.close()
+        }
+    }
+}

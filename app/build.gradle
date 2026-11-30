@@ -82,6 +82,8 @@ dependencies {
     implementation libs.biometric
     implementation libs.bouncycastle.prov
     implementation libs.tink
+    implementation libs.sqlcipher
+    implementation libs.sqlite.framework
     implementation libs.kotlinx.coroutines.android
 
     testImplementation libs.junit

@@ -25,6 +25,8 @@ jobs:
         run: |
           chmod +x gradlew
           chmod +x tools/release_check.sh
+          chmod +x tools/leak_audit.sh
+          chmod +x tools/test_leak_audit.sh
 
       - name: Run Unit Tests
         run: ./gradlew testDebugUnitTest --no-daemon
@@ -34,3 +36,6 @@ jobs:
 
       - name: Run Security & Release Audit
         run: bash tools/release_check.sh
+
+      - name: Run Leak Audit Tooling Test Harness
+        run: bash tools/test_leak_audit.sh

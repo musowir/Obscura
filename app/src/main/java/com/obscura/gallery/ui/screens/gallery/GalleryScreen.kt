@@ -1,5 +1,6 @@
 package com.obscura.gallery.ui.screens.gallery
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -68,7 +69,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -109,6 +112,7 @@ fun GalleryScreen(
 
     val snackbarHostState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
+    val haptic = LocalHapticFeedback.current
     var showDebugLogsDialog by remember { mutableStateOf(false) }
     var showAddMenu by remember { mutableStateOf(false) }
 
@@ -117,6 +121,10 @@ fun GalleryScreen(
             snackbarHostState.showSnackbar(it, duration = SnackbarDuration.Short)
             viewModel.clearImportMessage()
         }
+    }
+
+    BackHandler(enabled = isSelectionMode) {
+        viewModel.clearSelection()
     }
 
     Scaffold(
@@ -154,22 +162,20 @@ fun GalleryScreen(
 
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         if (isSelectionMode) {
-                            IconButton(onClick = { viewModel.deleteSelected() }) {
+                            IconButton(
+                                onClick = { viewModel.deleteSelected() },
+                                enabled = selectedMediaIds.isNotEmpty()
+                            ) {
                                 Icon(
                                     imageVector = Icons.Default.Delete,
                                     contentDescription = "Delete",
-                                    tint = Color(0xFFBA1A1A)
+                                    tint = if (selectedMediaIds.isNotEmpty()) DangerCoral else SlateMuted
                                 )
                             }
                             TextButton(onClick = { viewModel.clearSelection() }) {
                                 Text("Done", color = PearlWhite, fontWeight = FontWeight.SemiBold)
                             }
                         } else {
-                            if (mediaList.isNotEmpty()) {
-                                TextButton(onClick = { viewModel.toggleMediaSelection(mediaList.first().id) }) {
-                                    Text("Select", color = PearlBlue, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                                }
-                            }
                             if (BuildConfig.DEBUG) {
                                 IconButton(onClick = { showDebugLogsDialog = true }) {
                                     Icon(
@@ -392,15 +398,22 @@ fun GalleryScreen(
                                     color = if (isSelected) PearlBlue else Color.Transparent,
                                     shape = RoundedCornerShape(6.dp)
                                 )
-                                .clickable {
-                                    DebugLogger.i("GalleryScreen", "Grid photo clicked: id=${item.id}, isSelectionMode=$isSelectionMode")
-                                    if (isSelectionMode) {
+                                .combinedClickable(
+                                    onClick = {
+                                        DebugLogger.i("GalleryScreen", "Grid photo clicked: id=${item.id}, isSelectionMode=$isSelectionMode")
+                                        if (isSelectionMode) {
+                                            viewModel.toggleMediaSelection(item.id)
+                                        } else {
+                                            DebugLogger.i("GalleryScreen", "Invoking onPhotoClick for media id=${item.id}")
+                                            onPhotoClick(item)
+                                        }
+                                    },
+                                    onLongClick = {
+                                        DebugLogger.i("GalleryScreen", "Grid photo long-clicked: unlocking selection for id=${item.id}")
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                         viewModel.toggleMediaSelection(item.id)
-                                    } else {
-                                        DebugLogger.i("GalleryScreen", "Invoking onPhotoClick for media id=${item.id}")
-                                        onPhotoClick(item)
                                     }
-                                }
+                                )
                         ) {
                             EncryptedThumbnail(
                                 media = item,

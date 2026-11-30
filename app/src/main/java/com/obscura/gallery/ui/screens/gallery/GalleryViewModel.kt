@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -51,9 +52,9 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
     private val _importMessage = MutableStateFlow<String?>(null)
     val importMessage: StateFlow<String?> = _importMessage.asStateFlow()
 
-    val isSelectionMode: StateFlow<Boolean> = combine(_selectedMediaIds) { selected ->
-        selected.isNotEmpty()
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
+    val isSelectionMode: StateFlow<Boolean> = _selectedMediaIds
+        .map { it.isNotEmpty() }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
 
     // Filtered media list based on album selection and search query
     val filteredMedia: StateFlow<List<EncryptedMedia>> = combine(

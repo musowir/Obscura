@@ -1,6 +1,7 @@
 package com.obscura.gallery.ui.screens.gallery
 
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -104,9 +105,9 @@ fun GalleryScreen(
         }
     }
 
-    // Universal Content Picker (100% Android compatible)
+    // Native Android Photo & Video Picker (100% compatible with Android 11-15)
     val pickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.GetMultipleContents()
+        contract = ActivityResultContracts.PickMultipleVisualMedia()
     ) { uris ->
         VaultSession.isPickerActive = false
         if (!uris.isNullOrEmpty()) {
@@ -116,7 +117,9 @@ fun GalleryScreen(
 
     fun launchPicker() {
         VaultSession.isPickerActive = true
-        pickerLauncher.launch("image/*")
+        pickerLauncher.launch(
+            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
+        )
     }
 
     Scaffold(
@@ -154,8 +157,15 @@ fun GalleryScreen(
 
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         if (isSelectionMode) {
+                            IconButton(onClick = { viewModel.deleteSelected() }) {
+                                Icon(
+                                    imageVector = Icons.Default.Delete,
+                                    contentDescription = "Delete",
+                                    tint = Color(0xFFBA1A1A)
+                                )
+                            }
                             TextButton(onClick = { viewModel.clearSelection() }) {
-                                Text("Done", color = PearlBlue, fontWeight = FontWeight.SemiBold)
+                                Text("Done", color = PearlWhite, fontWeight = FontWeight.SemiBold)
                             }
                         } else {
                             // Add Photos
@@ -178,34 +188,6 @@ fun GalleryScreen(
                                     tint = SlateMuted
                                 )
                             }
-                        }
-                    }
-                }
-            }
-        },
-        bottomBar = {
-            // Multi-selection Action Bar
-            AnimatedVisibility(
-                visible = isSelectionMode,
-                enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
-                exit = slideOutVertically(targetOffsetY = { it }) + fadeOut()
-            ) {
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    color = MidnightCardElevated,
-                    border = BorderStroke(1.dp, HairlineBorder)
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp),
-                        horizontalArrangement = Arrangement.SpaceEvenly,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        TextButton(onClick = { viewModel.deleteSelected() }) {
-                            Icon(Icons.Default.Delete, contentDescription = "Delete", tint = DangerCoral)
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Delete", color = DangerCoral, fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }

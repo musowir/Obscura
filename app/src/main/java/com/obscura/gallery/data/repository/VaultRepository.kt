@@ -119,18 +119,27 @@ class VaultRepository(private val context: Context) {
         }
         thumbnailCache.put(mediaId, thumbBitmap)
 
-        // Generate fresh per-file key
-        val fileKey = KeyHierarchy.generateFileKey()
-        perFileKeys[mediaId] = fileKey
+        // Derive deterministic per-file key from session's blobWrapKey and mediaId
+        val material = VaultSessionManager.keyMaterial
+        val isDeterministic = material != null
+        val fileKey = material?.withBlobWrapKey { wrapKey ->
+            KeyHierarchy.deriveFileKey(wrapKey, mediaId)
+        } ?: KeyHierarchy.generateFileKey().also { perFileKeys[mediaId] = it }
 
         // Encrypt with StreamingContainerV2 into BlobStore with atomic rename
         val byteIn = ByteArrayInputStream(rawImageBytes)
-        blobStore.writeBlob(
-            blobId = blobId,
-            sourceStream = byteIn,
-            fileKey = fileKey,
-            mediaId = mediaId
-        )
+        try {
+            blobStore.writeBlob(
+                blobId = blobId,
+                sourceStream = byteIn,
+                fileKey = fileKey,
+                mediaId = mediaId
+            )
+        } finally {
+            if (isDeterministic) {
+                java.util.Arrays.fill(fileKey, 0.toByte())
+            }
+        }
         SecureMemory.wipe(rawImageBytes)
 
         val item = EncryptedMedia(
@@ -158,12 +167,18 @@ class VaultRepository(private val context: Context) {
         thumbnailCache.get(media.id)?.let { return@withContext it }
         val payload = getFullMedia(media) ?: return@withContext null
         try {
-            val opts = BitmapFactory.Options().apply { inSampleSize = 4 }
+            val boundsOptions = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(payload.fullImageBytes, 0, payload.fullImageBytes.size, boundsOptions)
+            val opts = BitmapFactory.Options().apply {
+                inSampleSize = calculateInSampleSize(boundsOptions, 360, 360)
+            }
             val bitmap = BitmapFactory.decodeByteArray(payload.fullImageBytes, 0, payload.fullImageBytes.size, opts)
             if (bitmap != null) {
                 thumbnailCache.put(media.id, bitmap)
             }
             bitmap
+        } catch (e: Exception) {
+            null
         } finally {
             SecureMemory.wipe(payload.fullImageBytes)
         }
@@ -171,20 +186,41 @@ class VaultRepository(private val context: Context) {
 
     /**
      * Decrypts the full payload in RAM using StreamingContainerV2.
+     * Accurately reads exactly [media.sizeBytes] to avoid any trailing bucket padding bytes.
      */
     suspend fun getFullMedia(media: EncryptedMedia): DecryptedPayload? = withContext(Dispatchers.IO) {
-        val fileKey = perFileKeys[media.id] ?: return@withContext null
+        val material = VaultSessionManager.keyMaterial
+        val isDeterministic = material != null
+        val fileKey = material?.withBlobWrapKey { wrapKey ->
+            KeyHierarchy.deriveFileKey(wrapKey, media.id)
+        } ?: perFileKeys[media.id] ?: return@withContext null
+
         val blobFile = blobStore.resolveBlobFile(media.blobFileName)
-        if (!blobFile.exists()) return@withContext null
+        if (!blobFile.exists()) {
+            if (isDeterministic) java.util.Arrays.fill(fileKey, 0.toByte())
+            return@withContext null
+        }
 
         try {
             val baos = ByteArrayOutputStream()
             blobStore.openDecryptingStream(media.blobFileName, fileKey, media.id).use { decryptingIn ->
-                decryptingIn.copyTo(baos)
+                val buffer = ByteArray(32768)
+                var remaining = media.sizeBytes
+                while (remaining > 0) {
+                    val toRead = minOf(buffer.size.toLong(), remaining).toInt()
+                    val bytesRead = decryptingIn.read(buffer, 0, toRead)
+                    if (bytesRead == -1) break
+                    baos.write(buffer, 0, bytesRead)
+                    remaining -= bytesRead
+                }
             }
             DecryptedPayload(fullImageBytes = baos.toByteArray(), mimeType = media.mimeType)
         } catch (e: Exception) {
             null
+        } finally {
+            if (isDeterministic) {
+                java.util.Arrays.fill(fileKey, 0.toByte())
+            }
         }
     }
 

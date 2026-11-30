@@ -126,6 +126,21 @@ object KeyHierarchy {
     }
 
     /**
+     * Derives a deterministic per-file 256-bit AES key bound to mediaId using HKDF-Expand.
+     * Guaranteed persistent and constant per mediaId for a given VMK / blobWrapKey.
+     */
+    fun deriveFileKey(blobWrapKey: ByteArray, mediaId: String): ByteArray {
+        require(blobWrapKey.size == KEY_SIZE_BYTES) { "Blob wrap key must be 32 bytes" }
+        val prk = Hkdf.extract(salt = null, ikm = blobWrapKey)
+        try {
+            val info = ("obscura:file-key:v2:" + mediaId).toByteArray(Charsets.UTF_8)
+            return Hkdf.expand(prk, info, KEY_SIZE_BYTES)
+        } finally {
+            Arrays.fill(prk, 0.toByte())
+        }
+    }
+
+    /**
      * Generates a fresh random 256-bit per-file key.
      */
     fun generateFileKey(): ByteArray {

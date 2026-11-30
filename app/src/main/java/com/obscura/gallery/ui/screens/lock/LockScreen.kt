@@ -33,9 +33,12 @@ import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -60,6 +63,7 @@ import com.obscura.gallery.core.crypto.Argon2KeyDerivation
 import com.obscura.gallery.core.crypto.AttemptLimiter
 import com.obscura.gallery.core.crypto.PasscodePolicy
 import com.obscura.gallery.core.crypto.VaultContainerManager
+import com.obscura.gallery.crypto.BiometricKeyManager
 import com.obscura.gallery.crypto.SecureMemory
 import com.obscura.gallery.data.model.VaultSession
 import com.obscura.gallery.data.repository.VaultPreferences
@@ -73,6 +77,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import javax.crypto.spec.SecretKeySpec
 import kotlin.math.roundToInt
 
 /**
@@ -81,16 +86,16 @@ import kotlin.math.roundToInt
  * Implements:
  * 1. Setup mode with PasscodePolicy validation, strength feedback, and hardware key education.
  * 2. Signature 9-blade Aperture Iris animation that tightens on each entered digit.
- * 3. Locked-out state with live countdown timer backed by monotonic AttemptLimiter.
- * 4. Vault-Key-Lost recovery state when hardware Keystore keys are destroyed by lock screen removal.
- * 5. Biometric prompt trigger and app passcode fallback.
+ * 3. Biometric-first unlock screen: hides number pad unless biometrics is cancelled or user requests passcode.
+ * 4. Locked-out state with live countdown timer backed by monotonic AttemptLimiter.
+ * 5. Vault-Key-Lost recovery state when hardware Keystore keys are destroyed by lock screen removal.
  */
 @Composable
 fun LockScreen(
     preferences: VaultPreferences,
     repository: VaultRepository,
     onUnlocked: () -> Unit,
-    onBiometricRequest: () -> Unit,
+    onBiometricRequest: (onCancelled: () -> Unit, onKeyLost: () -> Unit) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -102,6 +107,10 @@ fun LockScreen(
     val haptics = rememberObscuraHaptics()
 
     var isVaultInitialized by remember { mutableStateOf(containerManager.isInitialized()) }
+    val hasBiometrics = isVaultInitialized && preferences.isBiometricsEnabled && preferences.wrappedBiometricKey != null
+
+    // Show keypad only if biometric is cancelled, biometrics is not available, or in setup mode
+    var showKeypad by remember { mutableStateOf(!hasBiometrics) }
 
     var enteredPin by remember { mutableStateOf("") }
     var setupFirstPin by remember { mutableStateOf("") }
@@ -127,9 +136,12 @@ fun LockScreen(
 
     // Auto-trigger biometric prompt if enabled and not locked out
     LaunchedEffect(Unit) {
-        if (isVaultInitialized && lockoutRemainingSeconds <= 0 && preferences.isBiometricsEnabled && preferences.wrappedBiometricKey != null) {
-            delay(250)
-            onBiometricRequest()
+        if (hasBiometrics && lockoutRemainingSeconds <= 0 && !showKeypad) {
+            delay(200)
+            onBiometricRequest(
+                { showKeypad = true },
+                { isVaultKeyLost = true }
+            )
         }
     }
 
@@ -195,6 +207,14 @@ fun LockScreen(
                         SecureMemory.wipe(pinChars)
 
                         if (unlockRes is VaultContainerManager.UnlockResult.Success) {
+                            // Enroll biometrics
+                            try {
+                                val (wrapped, iv) = BiometricKeyManager.wrapMasterKey(SecretKeySpec(unlockRes.vmk, "AES"))
+                                preferences.wrappedBiometricKey = wrapped
+                                preferences.biometricIv = iv
+                                preferences.isBiometricsEnabled = true
+                            } catch (_: Exception) {}
+
                             isVaultInitialized = true
                             haptics.onVaultUnlockSuccess()
                             VaultSession.unlock(unlockRes.vmk, isDecoy = false)
@@ -259,8 +279,79 @@ fun LockScreen(
             LockedOutView(remainingSeconds = lockoutRemainingSeconds)
         } else if (isVaultKeyLost) {
             // Vault-key-lost state per P1-10
-            VaultKeyLostView(onEnterPasscode = { isVaultKeyLost = false })
+            VaultKeyLostView(onEnterPasscode = {
+                isVaultKeyLost = false
+                showKeypad = true
+            })
+        } else if (hasBiometrics && !showKeypad) {
+            // Biometric-first view (no number pad shown initially)
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+                modifier = Modifier.padding(horizontal = 24.dp)
+            ) {
+                ApertureIrisIndicator(digitsCount = 0)
+
+                Spacer(modifier = Modifier.height(28.dp))
+
+                Text(
+                    text = "Unlock Obscura",
+                    style = MaterialTheme.typography.titleLarge.copy(
+                        fontSize = 22.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = PearlWhite
+                    )
+                )
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                Text(
+                    text = "Confirm biometric credentials to open vault",
+                    style = MaterialTheme.typography.bodyMedium.copy(
+                        fontSize = 14.sp,
+                        color = SlateMuted
+                    ),
+                    textAlign = TextAlign.Center
+                )
+
+                Spacer(modifier = Modifier.height(36.dp))
+
+                // Tap icon to re-trigger prompt
+                IconButton(
+                    onClick = {
+                        onBiometricRequest(
+                            { showKeypad = true },
+                            { isVaultKeyLost = true }
+                        )
+                    },
+                    modifier = Modifier
+                        .size(64.dp)
+                        .clip(CircleShape)
+                        .background(Color(0x14FFFFFF))
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Fingerprint,
+                        contentDescription = "Unlock with biometric credentials",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(36.dp)
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(28.dp))
+
+                TextButton(
+                    onClick = { showKeypad = true }
+                ) {
+                    Text(
+                        text = "Use passcode",
+                        color = SlateMuted,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+            }
         } else {
+            // Keypad entry view (shown when setup, when no biometrics, or when biometric cancelled)
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center,
@@ -354,8 +445,9 @@ fun LockScreen(
 
                 Spacer(modifier = Modifier.height(28.dp))
 
-                // Modern Keypad
+                // Modern Keypad with neat, compact delete icon
                 KeypadGrid(
+                    enteredPinLength = enteredPin.length,
                     onDigit = { d ->
                         if (enteredPin.length < 6 && !isProcessing) {
                             haptics.onKeypadPress()
@@ -372,8 +464,13 @@ fun LockScreen(
                             enteredPin = enteredPin.dropLast(1)
                         }
                     },
-                    onBiometric = if (isVaultInitialized && preferences.isBiometricsEnabled && preferences.wrappedBiometricKey != null) {
-                        { onBiometricRequest() }
+                    onBiometric = if (hasBiometrics) {
+                        {
+                            onBiometricRequest(
+                                { showKeypad = true },
+                                { isVaultKeyLost = true }
+                            )
+                        }
                     } else null
                 )
             }
@@ -484,6 +581,7 @@ private fun VaultKeyLostView(
 
 @Composable
 private fun KeypadGrid(
+    enteredPinLength: Int,
     onDigit: (Char) -> Unit,
     onDelete: () -> Unit,
     onBiometric: (() -> Unit)? = null
@@ -518,10 +616,14 @@ private fun KeypadGrid(
                             }
                         }
                         '<' -> {
-                            KeypadIconButton(
-                                icon = Icons.AutoMirrored.Filled.Backspace,
-                                onClick = onDelete
-                            )
+                            if (enteredPinLength > 0) {
+                                KeypadIconButton(
+                                    icon = Icons.AutoMirrored.Filled.Backspace,
+                                    onClick = onDelete
+                                )
+                            } else {
+                                Spacer(modifier = Modifier.size(72.dp))
+                            }
                         }
                         else -> {
                             KeypadDigitButton(
@@ -598,32 +700,31 @@ private fun KeypadIconButton(
     onClick: () -> Unit
 ) {
     val interactionSource = remember { MutableInteractionSource() }
-    val isPressed by interactionSource.collectIsPressedAsState()
 
-    val bgColor by animateColorAsState(
-        targetValue = if (isPressed) Color(0x28FFFFFF) else Color.Transparent,
-        label = "iconBg"
-    )
-
-    Surface(
-        modifier = Modifier
-            .size(72.dp)
-            .clip(CircleShape)
-            .clickable(
-                interactionSource = interactionSource,
-                indication = null,
-                onClick = onClick
-            ),
-        shape = CircleShape,
-        color = bgColor
+    Box(
+        modifier = Modifier.size(72.dp),
+        contentAlignment = Alignment.Center
     ) {
-        Box(contentAlignment = Alignment.Center) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = PearlWhite,
-                modifier = Modifier.size(28.dp)
-            )
+        Surface(
+            modifier = Modifier
+                .size(48.dp)
+                .clip(CircleShape)
+                .clickable(
+                    interactionSource = interactionSource,
+                    indication = null,
+                    onClick = onClick
+                ),
+            shape = CircleShape,
+            color = Color.Transparent
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = SlateMuted,
+                    modifier = Modifier.size(24.dp)
+                )
+            }
         }
     }
 }

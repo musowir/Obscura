@@ -115,7 +115,9 @@ class MainActivity : FragmentActivity() {
                             preferences = preferences,
                             repository = repository,
                             onUnlocked = { currentScreen = Screen.Gallery },
-                            onBiometricRequest = { launchBiometricPrompt() }
+                            onBiometricRequest = { onCancelled, onKeyLost ->
+                                launchBiometricPrompt(onCancelled, onKeyLost)
+                            }
                         )
                     }
                 } else {
@@ -290,14 +292,20 @@ class MainActivity : FragmentActivity() {
         }
     }
 
-    private fun launchBiometricPrompt() {
+    private fun launchBiometricPrompt(
+        onCancelled: () -> Unit = {},
+        onKeyLost: () -> Unit = {}
+    ) {
         val app = application as ObscuraApp
         val preferences = app.preferences
         val repository = app.repository
         val wrappedKey = preferences.wrappedBiometricKey
         val bioIv = preferences.biometricIv
 
-        if (wrappedKey == null || bioIv == null) return
+        if (wrappedKey == null || bioIv == null) {
+            onCancelled()
+            return
+        }
 
         val executor: Executor = ContextCompat.getMainExecutor(this)
         val prompt = BiometricPrompt(
@@ -306,13 +314,29 @@ class MainActivity : FragmentActivity() {
             object : BiometricPrompt.AuthenticationCallback() {
                 override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
                     super.onAuthenticationSucceeded(result)
-                    val realMasterKey = BiometricKeyManager.unwrapMasterKey(wrappedKey, bioIv)
-                    if (realMasterKey != null) {
-                        VaultSession.unlock(realMasterKey, isDecoy = false)
-                        lifecycleScope.launch {
-                            repository.loadCatalog(isDecoy = false)
+                    try {
+                        val realMasterKey = BiometricKeyManager.unwrapMasterKey(wrappedKey, bioIv)
+                        if (realMasterKey != null) {
+                            VaultSession.unlock(realMasterKey, isDecoy = false)
+                            lifecycleScope.launch {
+                                repository.loadCatalog(isDecoy = false)
+                            }
+                        } else {
+                            onKeyLost()
                         }
+                    } catch (e: Exception) {
+                        onKeyLost()
                     }
+                }
+
+                override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                    super.onAuthenticationError(errorCode, errString)
+                    onCancelled()
+                }
+
+                override fun onAuthenticationFailed() {
+                    super.onAuthenticationFailed()
+                    onCancelled()
                 }
             }
         )

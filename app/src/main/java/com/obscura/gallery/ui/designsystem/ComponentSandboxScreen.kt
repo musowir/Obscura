@@ -18,19 +18,19 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.DeleteForever
-import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.LockOpen
+import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -124,130 +124,211 @@ private fun SandboxContent(
                 .fillMaxSize()
                 .padding(innerPadding)
                 .verticalScroll(scrollState)
-                .padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(20.dp)
+                .padding(horizontal = 24.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(22.dp)
         ) {
-            if (onBack != null) {
-                IconButton(onClick = onBack) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = "Back",
-                        tint = MaterialTheme.colorScheme.onBackground
-                    )
-                }
-            }
-
-            // Header
-            Text(
-                text = "Design System Sandbox",
-                style = MaterialTheme.typography.headlineMedium,
-                color = MaterialTheme.colorScheme.onBackground
-            )
-            Text(
-                text = "Aperture & Darkroom identity tokens (Section 6)",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-
-            // Sandbox Controls Panel
-            Surface(
-                shape = ControlShape,
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                modifier = Modifier.fillMaxWidth()
+            // Minimalist Header Bar
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (onBack != null) {
+                    IconButton(onClick = onBack) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "Back",
+                            tint = MaterialTheme.colorScheme.onBackground
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                }
+                Column {
                     Text(
-                        text = "Sandbox Controls",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.onSurface
+                        text = "Obscura Component Sandbox",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onBackground
                     )
+                    Text(
+                        text = "Aperture & darkroom design tokens • Section 6",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
 
-                    // Theme selector chips
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(
-                            selected = themeMode == ThemeMode.LIGHT,
-                            onClick = { onThemeModeChange(ThemeMode.LIGHT) },
-                            label = { Text("Light") }
-                        )
-                        FilterChip(
-                            selected = themeMode == ThemeMode.DARK,
-                            onClick = { onThemeModeChange(ThemeMode.DARK) },
-                            label = { Text("Dark") }
-                        )
-                        FilterChip(
-                            selected = themeMode == ThemeMode.TRUE_DARK,
-                            onClick = { onThemeModeChange(ThemeMode.TRUE_DARK) },
-                            label = { Text("True-Dark") }
-                        )
-                    }
-
-                    // Toggles for Dynamic Color and Font Size
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+            // Minimal Segmented Theme Switcher (Quiet, non-carded)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f))
+                    .padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                listOf(
+                    ThemeMode.TRUE_DARK to "True-Dark",
+                    ThemeMode.DARK to "Dark",
+                    ThemeMode.LIGHT to "Light"
+                ).forEach { (mode, label) ->
+                    val isSelected = themeMode == mode
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { onThemeModeChange(mode) }
+                            .background(
+                                if (isSelected) MaterialTheme.colorScheme.surface else Color.Transparent
+                            )
+                            .padding(vertical = 8.dp),
+                        contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = "Dynamic Color",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurface
+                            text = label,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                            color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        Switch(checked = dynamicColor, onCheckedChange = onDynamicColorChange)
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "Large Font Scale (1.3x)",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Switch(checked = isLargeFont, onCheckedChange = onLargeFontChange)
                     }
                 }
             }
 
-            // 1. Signature Aperture Iris Unlock Indicator
-            SectionTitle(title = "Signature Aperture Iris")
-            Surface(
-                shape = ControlShape,
-                color = MaterialTheme.colorScheme.surfaceContainer,
-                modifier = Modifier.fillMaxWidth()
+            // Toggles Row
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(
-                    modifier = Modifier.padding(20.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
+                Text(
+                    text = "Dynamic color (Wall-paper adaptive)",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+                Switch(checked = dynamicColor, onCheckedChange = onDynamicColorChange)
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Large font scale (1.3x)",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+                Switch(checked = isLargeFont, onCheckedChange = onLargeFontChange)
+            }
+
+            // 1. Signature Aperture Iris Hero
+            SectionDivider(title = "Signature Aperture Iris")
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                ApertureIrisIndicator(digitsCount = pinDigitCount)
+                Spacer(modifier = Modifier.height(14.dp))
+                // 6 Minimalist Pearl Dots
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    for (i in 0 until 6) {
+                        val isFilled = i < pinDigitCount
+                        Box(
+                            modifier = Modifier
+                                .size(10.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (isFilled) MaterialTheme.colorScheme.primary else Color.Transparent
+                                )
+                                .border(
+                                    1.dp,
+                                    if (isFilled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+                                    CircleShape
+                                )
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = "Passcode: $pinDigitCount / 6 • Blades tighten on each input",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            // 2. Timeline Grid & Real Photography Specimen
+            SectionDivider(title = "Timeline & Real Photography Specimen")
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "October 2026",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+                Text(
+                    text = "4 photos • 18.2 MB",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            // 3-column photo grid simulation
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(130.dp)
+                        .clip(PhotoTileShape)
+                        .background(MaterialTheme.colorScheme.primaryContainer),
+                    contentAlignment = Alignment.BottomStart
                 ) {
-                    ApertureIrisIndicator(digitsCount = pinDigitCount)
-                    Spacer(modifier = Modifier.height(16.dp))
                     Text(
-                        text = "Passcode Digits: $pinDigitCount / 6",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurface
+                        text = "portrait.jpg",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.padding(6.dp)
                     )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(
-                            onClick = { if (pinDigitCount > 0) pinDigitCount-- },
-                            enabled = pinDigitCount > 0
-                        ) {
-                            Text("Remove Digit")
-                        }
-                        Button(
-                            onClick = { if (pinDigitCount < 6) pinDigitCount++ },
-                            enabled = pinDigitCount < 6
-                        ) {
-                            Text("Add Digit")
-                        }
-                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(130.dp)
+                        .clip(PhotoTileShape)
+                        .background(MaterialTheme.colorScheme.secondaryContainer),
+                    contentAlignment = Alignment.BottomStart
+                ) {
+                    Text(
+                        text = "★ favorite",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = FunctionalFavoriteDark,
+                        modifier = Modifier.padding(6.dp)
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(130.dp)
+                        .clip(PhotoTileShape)
+                        .background(MaterialTheme.colorScheme.surfaceVariant),
+                    contentAlignment = Alignment.BottomStart
+                ) {
+                    Text(
+                        text = "night.jpg",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(6.dp)
+                    )
                 }
             }
 
-            // 2. Buttons Specimen
-            SectionTitle(title = "Buttons & Actions")
+            // 3. Actions & Plain Verbs
+            SectionDivider(title = "Actions & Plain Verbs")
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -257,21 +338,8 @@ private fun SandboxContent(
                     shape = ControlShape,
                     modifier = Modifier.weight(1f)
                 ) {
-                    Text("Primary Action")
+                    Text("Move to Obscura")
                 }
-                FilledTonalButton(
-                    onClick = {},
-                    shape = ControlShape,
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Text("Tonal Action")
-                }
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
                 OutlinedButton(
                     onClick = {},
                     shape = ControlShape,
@@ -279,84 +347,104 @@ private fun SandboxContent(
                 ) {
                     Text("Cancel")
                 }
-                Button(
-                    onClick = {},
-                    shape = ControlShape,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.error,
-                        contentColor = MaterialTheme.colorScheme.onError
-                    ),
-                    modifier = Modifier.weight(1f)
+            }
+
+            Button(
+                onClick = {},
+                shape = ControlShape,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.error,
+                    contentColor = MaterialTheme.colorScheme.onError
+                ),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Icon(Icons.Default.DeleteForever, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Delete forever")
+            }
+
+            // 4. Hardware Gate & System Privacy
+            SectionDivider(title = "Hardware Gate & System Privacy")
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Screen privacy (FLAG_SECURE)", style = MaterialTheme.typography.bodyMedium)
+                    Text("Blinds task switcher and blocks capture", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Switch(checked = switchChecked, onCheckedChange = { switchChecked = it })
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Scrub EXIF metadata on export", style = MaterialTheme.typography.bodyMedium)
+                    Text("Strips GPS coordinates and hardware tags", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Checkbox(checked = checkboxChecked, onCheckedChange = { checkboxChecked = it })
+            }
+
+            // 5. Restrained Glass Specimen (Floating Toolbar)
+            SectionDivider(title = "Restrained Glass Specimen (Floating Toolbar)")
+            Surface(
+                shape = FloatingToolbarShape,
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceAround,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(Icons.Default.DeleteForever, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Delete forever")
-                }
-            }
-
-            // 3. Selection Controls
-            SectionTitle(title = "Selection Controls")
-            Surface(
-                shape = ControlShape,
-                color = MaterialTheme.colorScheme.surfaceContainer,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("Screen Privacy (FLAG_SECURE)", style = MaterialTheme.typography.bodyMedium)
-                        Switch(checked = switchChecked, onCheckedChange = { switchChecked = it })
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Icon(Icons.Default.PhotoLibrary, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+                        Text("Photos", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                     }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("Scrub EXIF on export", style = MaterialTheme.typography.bodyMedium)
-                        Checkbox(checked = checkboxChecked, onCheckedChange = { checkboxChecked = it })
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Icon(Icons.Default.Folder, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
+                        Text("Albums", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Icon(Icons.Default.Search, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
+                        Text("Search", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Icon(Icons.Default.Settings, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
+                        Text("Settings", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }
 
-            // 4. Tabular Metadata specimen
-            SectionTitle(title = "Tabular Typography")
-            Surface(
-                shape = ControlShape,
-                color = MaterialTheme.colorScheme.surfaceContainer,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("Vault Item Count", style = MaterialTheme.typography.bodyMedium)
-                        Text("14,204 items", style = MaterialTheme.typography.labelMedium)
-                    }
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("Decrypted RAM Size", style = MaterialTheme.typography.bodyMedium)
-                        Text("12.4 MB", style = MaterialTheme.typography.labelMedium)
-                    }
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("Import Timestamp", style = MaterialTheme.typography.bodyMedium)
-                        Text("2026-11-30 06:40:12", style = MaterialTheme.typography.labelMedium)
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(30.dp))
+            Spacer(modifier = Modifier.height(24.dp))
         }
     }
 }
 
 @Composable
-private fun SectionTitle(title: String) {
-    Text(
-        text = title,
-        style = MaterialTheme.typography.titleMedium,
-        fontWeight = FontWeight.Bold,
-        color = MaterialTheme.colorScheme.onBackground
-    )
+private fun SectionDivider(title: String) {
+    Column(modifier = Modifier.fillMaxWidth().padding(top = 10.dp)) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(1.dp)
+                .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+        )
+        Spacer(modifier = Modifier.height(10.dp))
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onBackground
+        )
+    }
 }
 
 /**
@@ -379,50 +467,68 @@ fun ApertureIrisIndicator(
 
     Box(
         modifier = modifier
-            .size(120.dp)
+            .size(130.dp)
             .clip(CircleShape),
         contentAlignment = Alignment.Center
     ) {
-        Canvas(modifier = Modifier.size(110.dp)) {
+        Canvas(modifier = Modifier.size(120.dp)) {
             val center = Offset(size.width / 2, size.height / 2)
             val outerRadius = size.width / 2 - 4.dp.toPx()
-            val innerRadius = outerRadius * (1f - animatedProgress * 0.45f)
+            val innerRingR = outerRadius - 8.dp.toPx()
+            val pupilRadius = (innerRingR * 0.55f) * (1f - animatedProgress * 0.65f)
 
-            // Outer ring
+            // Outer lens bezel
             drawCircle(
                 color = trackColor,
                 radius = outerRadius,
-                style = Stroke(width = 2.dp.toPx())
+                style = Stroke(width = 1.5.dp.toPx())
             )
 
-            // 6 Aperture blades
-            val bladeCount = 6
-            for (i in 0 until bladeCount) {
-                val angleDeg = (i * 60f) + (animatedProgress * 30f)
-                val angleRad = Math.toRadians(angleDeg.toDouble())
-                val startX = center.x + outerRadius * cos(angleRad).toFloat()
-                val startY = center.y + outerRadius * sin(angleRad).toFloat()
+            // Calibration micro-tick marks
+            val numTicks = 24
+            for (i in 0 until numTicks) {
+                val angleRad = Math.toRadians((i * (360f / numTicks)).toDouble())
+                val isMajor = (i % 4 == 0)
+                val tickLen = if (isMajor) 6.dp.toPx() else 3.dp.toPx()
+                val x1 = center.x + outerRadius * cos(angleRad).toFloat()
+                val y1 = center.y + outerRadius * sin(angleRad).toFloat()
+                val x2 = center.x + (outerRadius - tickLen) * cos(angleRad).toFloat()
+                val y2 = center.y + (outerRadius - tickLen) * sin(angleRad).toFloat()
+                drawLine(
+                    color = if (isMajor) strokeColor else trackColor,
+                    start = Offset(x1, y1),
+                    end = Offset(x2, y2),
+                    strokeWidth = if (isMajor) 1.5.dp.toPx() else 1.dp.toPx()
+                )
+            }
 
-                val tangentAngleRad = Math.toRadians((angleDeg + 95f).toDouble())
-                val endX = center.x + innerRadius * cos(tangentAngleRad).toFloat()
-                val endY = center.y + innerRadius * sin(tangentAngleRad).toFloat()
+            // 9 Precision Optical Iris Blades
+            val bladeCount = 9
+            val rotationOffset = animatedProgress * 0.45f
+            for (i in 0 until bladeCount) {
+                val angleRad = (i * (2 * Math.PI / bladeCount)) + rotationOffset
+                val rx = center.x + innerRingR * cos(angleRad).toFloat()
+                val ry = center.y + innerRingR * sin(angleRad).toFloat()
+
+                val tangentAngleRad = angleRad + 1.35
+                val tx = center.x + pupilRadius * cos(tangentAngleRad).toFloat()
+                val ty = center.y + pupilRadius * sin(tangentAngleRad).toFloat()
 
                 drawLine(
                     color = strokeColor,
-                    start = Offset(startX, startY),
-                    end = Offset(endX, endY),
-                    strokeWidth = 2.5.dp.toPx(),
+                    start = Offset(rx, ry),
+                    end = Offset(tx, ty),
+                    strokeWidth = 2.dp.toPx(),
                     cap = StrokeCap.Round
                 )
             }
-        }
 
-        // Center state icon
-        Icon(
-            imageVector = if (digitsCount >= 6) Icons.Default.LockOpen else Icons.Default.Lock,
-            contentDescription = null,
-            tint = strokeColor,
-            modifier = Modifier.size(28.dp)
-        )
+            // Center Dark Pupil Circle
+            drawCircle(
+                color = strokeColor,
+                radius = pupilRadius,
+                style = Stroke(width = 1.5.dp.toPx())
+            )
+        }
     }
 }

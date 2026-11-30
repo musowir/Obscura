@@ -240,7 +240,10 @@ class MainActivity : FragmentActivity() {
                                     is Screen.Gallery -> {
                                         GalleryScreen(
                                             viewModel = galleryViewModel,
-                                            onPhotoClick = { media -> currentScreen = Screen.Viewer(media) },
+                                            onPhotoClick = { media ->
+                                                DebugLogger.i("MainActivity", "onPhotoClick: opening Screen.Viewer for media id=${media.id}")
+                                                currentScreen = Screen.Viewer(media)
+                                            },
                                             onLockRequested = { currentScreen = Screen.Gallery },
                                             onLaunchPicker = { launchPhotoPicker() },
                                             onLaunchDocPicker = { launchDocumentPicker() }
@@ -288,7 +291,10 @@ class MainActivity : FragmentActivity() {
                                     else -> {
                                         GalleryScreen(
                                             viewModel = galleryViewModel,
-                                            onPhotoClick = { media -> currentScreen = Screen.Viewer(media) },
+                                            onPhotoClick = { media ->
+                                                DebugLogger.i("MainActivity", "onPhotoClick: opening Screen.Viewer for media id=${media.id}")
+                                                currentScreen = Screen.Viewer(media)
+                                            },
                                             onLockRequested = { currentScreen = Screen.Gallery },
                                             onLaunchPicker = { launchPhotoPicker() },
                                             onLaunchDocPicker = { launchDocumentPicker() }

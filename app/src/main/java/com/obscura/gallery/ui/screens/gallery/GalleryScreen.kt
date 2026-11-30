@@ -9,6 +9,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -164,6 +165,11 @@ fun GalleryScreen(
                                 Text("Done", color = PearlWhite, fontWeight = FontWeight.SemiBold)
                             }
                         } else {
+                            if (mediaList.isNotEmpty()) {
+                                TextButton(onClick = { viewModel.toggleMediaSelection(mediaList.first().id) }) {
+                                    Text("Select", color = PearlBlue, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                                }
+                            }
                             if (BuildConfig.DEBUG) {
                                 IconButton(onClick = { showDebugLogsDialog = true }) {
                                     Icon(
@@ -386,18 +392,15 @@ fun GalleryScreen(
                                     color = if (isSelected) PearlBlue else Color.Transparent,
                                     shape = RoundedCornerShape(6.dp)
                                 )
-                                .combinedClickable(
-                                    onClick = {
-                                        if (isSelectionMode) {
-                                            viewModel.toggleMediaSelection(item.id)
-                                        } else {
-                                            onPhotoClick(item)
-                                        }
-                                    },
-                                    onLongClick = {
+                                .clickable {
+                                    DebugLogger.i("GalleryScreen", "Grid photo clicked: id=${item.id}, isSelectionMode=$isSelectionMode")
+                                    if (isSelectionMode) {
                                         viewModel.toggleMediaSelection(item.id)
+                                    } else {
+                                        DebugLogger.i("GalleryScreen", "Invoking onPhotoClick for media id=${item.id}")
+                                        onPhotoClick(item)
                                     }
-                                )
+                                }
                         ) {
                             EncryptedThumbnail(
                                 media = item,

@@ -70,6 +70,7 @@ import com.obscura.gallery.crypto.SecureMemory
 import com.obscura.gallery.data.model.EncryptedMedia
 import com.obscura.gallery.data.model.VaultSession
 import com.obscura.gallery.data.repository.VaultRepository
+import com.obscura.gallery.util.DebugLogger
 import com.obscura.gallery.ui.theme.DangerCoral
 import com.obscura.gallery.ui.theme.FavoriteGold
 import com.obscura.gallery.ui.theme.MidnightCanvas
@@ -125,11 +126,20 @@ fun MediaViewerScreen(
     // Decrypt full image in memory
     LaunchedEffect(media.id) {
         withContext(Dispatchers.IO) {
+            DebugLogger.i("MediaViewerScreen", "LaunchedEffect decrypting media id=${media.id}, blobId=${media.blobFileName}")
             val payload = repository.getFullMedia(media)
             if (payload != null) {
+                DebugLogger.i("MediaViewerScreen", "getFullMedia succeeded, payload size=${payload.fullImageBytes.size}")
                 val bmp = BitmapFactory.decodeByteArray(payload.fullImageBytes, 0, payload.fullImageBytes.size)
-                fullBitmap = bmp
+                if (bmp != null) {
+                    DebugLogger.i("MediaViewerScreen", "Bitmap decoded successfully: ${bmp.width}x${bmp.height}")
+                    fullBitmap = bmp
+                } else {
+                    DebugLogger.e("MediaViewerScreen", "BitmapFactory failed to decode bytes (null bitmap)")
+                }
                 SecureMemory.wipe(payload.fullImageBytes)
+            } else {
+                DebugLogger.e("MediaViewerScreen", "getFullMedia returned null for media id=${media.id}")
             }
             isLoading = false
         }
@@ -201,11 +211,57 @@ fun MediaViewerScreen(
                 modifier = Modifier.fillMaxSize(),
                 contentAlignment = Alignment.Center
             ) {
-                CircularProgressIndicator(
-                    color = PearlBlue,
-                    strokeWidth = 2.dp,
-                    modifier = Modifier.size(32.dp)
-                )
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    CircularProgressIndicator(
+                        color = PearlBlue,
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.size(36.dp)
+                    )
+                    Spacer(modifier = Modifier.height(14.dp))
+                    Text(
+                        text = "Decrypting photo...",
+                        color = SlateMuted,
+                        fontSize = 13.sp
+                    )
+                }
+            }
+        } else {
+            Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.padding(24.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Info,
+                        contentDescription = "Error",
+                        tint = DangerCoral,
+                        modifier = Modifier.size(44.dp)
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Text(
+                        text = "Unable to decrypt media payload",
+                        color = PearlWhite,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = "The encrypted file could not be read or the key was reset.",
+                        color = SlateMuted,
+                        fontSize = 12.sp,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                    )
+                    Spacer(modifier = Modifier.height(16.dp))
+                    Button(
+                        onClick = onBack,
+                        colors = ButtonDefaults.buttonColors(containerColor = MidnightCard)
+                    ) {
+                        Text("Back to Photos", color = PearlWhite)
+                    }
+                }
             }
         }
 

@@ -55,6 +55,8 @@ open class CatalogDatabase(
     private val db: DatabaseConnection
 ) : Closeable {
 
+    val isOpen: Boolean get() = db.isOpen
+
     companion object {
         const val DATABASE_VERSION = 1
 

@@ -318,9 +318,9 @@ class MainActivity : FragmentActivity() {
         )
 
         val promptInfo = BiometricPrompt.PromptInfo.Builder()
-            .setTitle("Unlock Obscura Vault")
-            .setSubtitle("Confirm your identity with biometric credentials")
-            .setNegativeButtonText("Use Passcode")
+            .setTitle("Unlock Obscura")
+            .setSubtitle("Confirm your biometric credentials")
+            .setNegativeButtonText("Use passcode")
             .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.BIOMETRIC_WEAK)
             .build()
 

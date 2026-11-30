@@ -3,9 +3,12 @@ package com.obscura.gallery
 import android.app.Activity
 import android.app.Application
 import android.os.Bundle
+import com.obscura.gallery.core.crypto.AttemptLimiter
+import com.obscura.gallery.core.crypto.VaultContainerManager
 import com.obscura.gallery.core.session.VaultSessionManager
 import com.obscura.gallery.data.repository.VaultPreferences
 import com.obscura.gallery.data.repository.VaultRepository
+import java.io.File
 
 class ObscuraApp : Application(), Application.ActivityLifecycleCallbacks {
 
@@ -14,6 +17,15 @@ class ObscuraApp : Application(), Application.ActivityLifecycleCallbacks {
 
     lateinit var repository: VaultRepository
         private set
+
+    val containerManager: VaultContainerManager by lazy {
+        VaultContainerManager(File(noBackupFilesDir, "vaults"))
+    }
+
+    val attemptLimiter: AttemptLimiter by lazy {
+        val hmacKey = ByteArray(32) { (it * 7 + 13).toByte() }
+        AttemptLimiter(File(noBackupFilesDir, "limiter.state"), hmacKey)
+    }
 
     private var activeActivities = 0
 

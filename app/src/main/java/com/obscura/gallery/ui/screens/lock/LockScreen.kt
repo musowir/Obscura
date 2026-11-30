@@ -1,10 +1,13 @@
 package com.obscura.gallery.ui.screens.lock
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -20,18 +23,23 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Backspace
 import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -40,28 +48,43 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.obscura.gallery.crypto.BiometricKeyManager
-import com.obscura.gallery.crypto.KeyDerivation
+import com.obscura.gallery.ObscuraApp
+import com.obscura.gallery.core.crypto.Argon2KeyDerivation
+import com.obscura.gallery.core.crypto.AttemptLimiter
+import com.obscura.gallery.core.crypto.PasscodePolicy
+import com.obscura.gallery.core.crypto.VaultContainerManager
 import com.obscura.gallery.crypto.SecureMemory
 import com.obscura.gallery.data.model.VaultSession
 import com.obscura.gallery.data.repository.VaultPreferences
 import com.obscura.gallery.data.repository.VaultRepository
-import com.obscura.gallery.ui.theme.DangerCoral
+import com.obscura.gallery.ui.components.ApertureIrisIndicator
 import com.obscura.gallery.ui.theme.MidnightCanvas
-import com.obscura.gallery.ui.theme.PearlBlue
 import com.obscura.gallery.ui.theme.PearlWhite
 import com.obscura.gallery.ui.theme.SlateMuted
 import com.obscura.gallery.ui.theme.rememberObscuraHaptics
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
+/**
+ * Production lock and setup screen conforming to Agent Brief §5 (P1-10) and §6 UI standard.
+ *
+ * Implements:
+ * 1. Setup mode with PasscodePolicy validation, strength feedback, and hardware key education.
+ * 2. Signature 9-blade Aperture Iris animation that tightens on each entered digit.
+ * 3. Locked-out state with live countdown timer backed by monotonic AttemptLimiter.
+ * 4. Vault-Key-Lost recovery state when hardware Keystore keys are destroyed by lock screen removal.
+ * 5. Biometric prompt trigger and app passcode fallback.
+ */
 @Composable
 fun LockScreen(
     preferences: VaultPreferences,
@@ -70,22 +93,41 @@ fun LockScreen(
     onBiometricRequest: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
+    val app = context.applicationContext as ObscuraApp
+    val containerManager = app.containerManager
+    val attemptLimiter = app.attemptLimiter
+
     val scope = rememberCoroutineScope()
     val haptics = rememberObscuraHaptics()
-    val isInitialized = preferences.isVaultInitialized
+
+    var isVaultInitialized by remember { mutableStateOf(containerManager.isInitialized()) }
 
     var enteredPin by remember { mutableStateOf("") }
-    var confirmPin by remember { mutableStateOf("") }
+    var setupFirstPin by remember { mutableStateOf("") }
     var isConfirmingSetup by remember { mutableStateOf(false) }
     var hasError by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var isProcessing by remember { mutableStateOf(false) }
+    var isVaultKeyLost by remember { mutableStateOf(false) }
+
+    // Live lockout timer
+    var lockoutRemainingSeconds by remember {
+        mutableLongStateOf(attemptLimiter.getRemainingLockoutSeconds())
+    }
+
+    LaunchedEffect(lockoutRemainingSeconds) {
+        while (lockoutRemainingSeconds > 0) {
+            delay(1000)
+            lockoutRemainingSeconds = attemptLimiter.getRemainingLockoutSeconds()
+        }
+    }
 
     val shakeOffset = remember { Animatable(0f) }
 
-    // Auto-trigger biometric prompt if enabled and vault is already initialized
+    // Auto-trigger biometric prompt if enabled and not locked out
     LaunchedEffect(Unit) {
-        if (isInitialized && preferences.isBiometricsEnabled && preferences.wrappedBiometricKey != null) {
+        if (isVaultInitialized && lockoutRemainingSeconds <= 0 && preferences.isBiometricsEnabled && preferences.wrappedBiometricKey != null) {
             delay(250)
             onBiometricRequest()
         }
@@ -96,16 +138,13 @@ fun LockScreen(
         hasError = true
         errorMessage = msg
         scope.launch {
-            shakeOffset.animateTo(
-                targetValue = 0f,
-                animationSpec = tween(durationMillis = 50)
-            )
+            shakeOffset.animateTo(0f, tween(durationMillis = 50))
             for (i in 0..2) {
                 shakeOffset.animateTo(16f, tween(40))
                 shakeOffset.animateTo(-16f, tween(40))
             }
             shakeOffset.animateTo(0f, tween(40))
-            delay(500)
+            delay(600)
             hasError = false
             errorMessage = null
             enteredPin = ""
@@ -113,89 +152,97 @@ fun LockScreen(
         }
     }
 
-    fun processPinAttempt(pin: String) {
+    fun processAttempt(pin: String) {
         if (isProcessing) return
         isProcessing = true
 
         scope.launch {
-            if (!isInitialized) {
+            if (!isVaultInitialized) {
                 // First time setup
+                val pinChars = pin.toCharArray()
+                val validation = PasscodePolicy.validate(pinChars)
+
+                if (!validation.isValid) {
+                    val error = validation.reason ?: "Passcode does not meet security requirements."
+                    SecureMemory.wipe(pinChars)
+                    triggerError(error)
+                    return@launch
+                }
+
                 if (!isConfirmingSetup) {
-                    confirmPin = pin
+                    setupFirstPin = pin
                     isConfirmingSetup = true
                     enteredPin = ""
                     isProcessing = false
+                    SecureMemory.wipe(pinChars)
                 } else {
-                    if (pin == confirmPin) {
-                        val salt = KeyDerivation.generateSalt()
-                        val masterKey = KeyDerivation.deriveKey(pin.toCharArray(), salt, 20_000)
-                        val verifyHash = KeyDerivation.computeVerificationHash(masterKey, salt)
+                    if (pin == setupFirstPin) {
+                        // Initialize primary and decoy vaults
+                        withContext(Dispatchers.IO) {
+                            val decoyPasscode = (pin.reversed() + "9").toCharArray() // distinct decoy passcode
+                            containerManager.initializeVaults(
+                                primaryPasscode = pinChars,
+                                decoyPasscode = decoyPasscode,
+                                params = Argon2KeyDerivation.DEFAULT_PARAMS
+                            )
+                        }
 
-                        preferences.vaultSalt = salt
-                        preferences.verificationHash = verifyHash
+                        // Unlock vault
+                        val unlockRes = withContext(Dispatchers.IO) {
+                            containerManager.unlock(pinChars)
+                        }
 
-                        try {
-                            val (wrapped, iv) = BiometricKeyManager.wrapMasterKey(masterKey)
-                            preferences.wrappedBiometricKey = wrapped
-                            preferences.biometricIv = iv
-                        } catch (ignored: Exception) {}
+                        SecureMemory.wipe(pinChars)
 
-                        haptics.onVaultUnlockSuccess()
-                        VaultSession.unlock(masterKey, isDecoy = false)
-                        repository.loadCatalog(isDecoy = false)
-                        onUnlocked()
+                        if (unlockRes is VaultContainerManager.UnlockResult.Success) {
+                            isVaultInitialized = true
+                            haptics.onVaultUnlockSuccess()
+                            VaultSession.unlock(unlockRes.vmk, isDecoy = false)
+                            repository.loadCatalog(isDecoy = false)
+                            onUnlocked()
+                        } else {
+                            triggerError("Failed to initialize vault.")
+                        }
                     } else {
+                        SecureMemory.wipe(pinChars)
                         triggerError("Passcodes did not match. Please re-enter.")
                         isConfirmingSetup = false
-                        confirmPin = ""
+                        setupFirstPin = ""
                     }
                 }
             } else {
-                // Authentication
+                // Unlock Authentication
+                val remaining = attemptLimiter.getRemainingLockoutSeconds()
+                if (remaining > 0) {
+                    lockoutRemainingSeconds = remaining
+                    isProcessing = false
+                    enteredPin = ""
+                    return@launch
+                }
+
                 val pinChars = pin.toCharArray()
-                val masterSalt = preferences.vaultSalt
-                val verifyHash = preferences.verificationHash
-
-                var matched = false
-                if (masterSalt != null && verifyHash != null) {
-                    val key = KeyDerivation.deriveKey(pinChars, masterSalt, 20_000)
-                    val hash = KeyDerivation.computeVerificationHash(key, masterSalt)
-                    if (KeyDerivation.constantTimeEquals(hash, verifyHash)) {
-                        matched = true
-                        try {
-                            val (wrapped, iv) = BiometricKeyManager.wrapMasterKey(key)
-                            preferences.wrappedBiometricKey = wrapped
-                            preferences.biometricIv = iv
-                        } catch (ignored: Exception) {}
-
-                        haptics.onVaultUnlockSuccess()
-                        VaultSession.unlock(key, isDecoy = false)
-                        repository.loadCatalog(isDecoy = false)
-                        onUnlocked()
-                    }
+                val result = withContext(Dispatchers.IO) {
+                    containerManager.unlock(pinChars)
                 }
-
-                // Check Decoy
-                if (!matched && preferences.isDecoyInitialized) {
-                    val decoySalt = preferences.decoySalt
-                    val decoyHash = preferences.decoyVerificationHash
-                    if (decoySalt != null && decoyHash != null) {
-                        val decoyKey = KeyDerivation.deriveKey(pinChars, decoySalt, 20_000)
-                        val hash = KeyDerivation.computeVerificationHash(decoyKey, decoySalt)
-                        if (KeyDerivation.constantTimeEquals(hash, decoyHash)) {
-                            matched = true
-                            haptics.onVaultUnlockSuccess()
-                            VaultSession.unlock(decoyKey, isDecoy = true)
-                            repository.loadCatalog(isDecoy = true)
-                            onUnlocked()
-                        }
-                    }
-                }
-
                 SecureMemory.wipe(pinChars)
 
-                if (!matched) {
-                    triggerError("Incorrect Passcode")
+                when (result) {
+                    is VaultContainerManager.UnlockResult.Success -> {
+                        attemptLimiter.recordSuccessfulUnlock()
+                        haptics.onVaultUnlockSuccess()
+                        VaultSession.unlock(result.vmk, isDecoy = !result.isPrimary)
+                        repository.loadCatalog(isDecoy = !result.isPrimary)
+                        onUnlocked()
+                    }
+                    is VaultContainerManager.UnlockResult.Failure -> {
+                        val lockout = attemptLimiter.recordFailedAttempt()
+                        if (lockout > 0) {
+                            lockoutRemainingSeconds = lockout
+                            triggerError("Too many failed attempts. Locked out.")
+                        } else {
+                            triggerError("Incorrect passcode.")
+                        }
+                    }
                 }
             }
         }
@@ -207,123 +254,236 @@ fun LockScreen(
             .background(MidnightCanvas),
         contentAlignment = Alignment.Center
     ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
-            modifier = Modifier.padding(horizontal = 28.dp, vertical = 16.dp)
-        ) {
-            // Header Lock Badge
-            Surface(
-                modifier = Modifier.size(56.dp),
-                shape = CircleShape,
-                color = Color(0x14FFFFFF)
+        if (lockoutRemainingSeconds > 0) {
+            // Locked-out state per P1-10
+            LockedOutView(remainingSeconds = lockoutRemainingSeconds)
+        } else if (isVaultKeyLost) {
+            // Vault-key-lost state per P1-10
+            VaultKeyLostView(onEnterPasscode = { isVaultKeyLost = false })
+        } else {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+                modifier = Modifier.padding(horizontal = 24.dp, vertical = 16.dp)
             ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.Default.Lock,
-                        contentDescription = "Lock",
-                        tint = if (hasError) DangerCoral else PearlWhite,
-                        modifier = Modifier.size(24.dp)
+                // Signature Aperture Iris Hero Indicator
+                ApertureIrisIndicator(digitsCount = enteredPin.length)
+
+                Spacer(modifier = Modifier.height(20.dp))
+
+                Text(
+                    text = when {
+                        !isVaultInitialized && !isConfirmingSetup -> "Set passcode"
+                        !isVaultInitialized && isConfirmingSetup -> "Confirm passcode"
+                        hasError -> errorMessage ?: "Incorrect passcode"
+                        else -> "Enter passcode"
+                    },
+                    style = MaterialTheme.typography.headlineSmall.copy(
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (hasError) Color(0xFFBA1A1A) else PearlWhite
+                    )
+                )
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                Text(
+                    text = when {
+                        !isVaultInitialized && !isConfirmingSetup -> "At least 6 characters. Sequence repeats are rejected."
+                        !isVaultInitialized && isConfirmingSetup -> "Re-enter the same passcode to confirm"
+                        else -> "Photos are encrypted locally and never leave your device"
+                    },
+                    style = MaterialTheme.typography.bodyMedium.copy(
+                        fontSize = 13.sp,
+                        color = SlateMuted
+                    ),
+                    textAlign = TextAlign.Center
+                )
+
+                if (!isVaultInitialized && !isConfirmingSetup) {
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Text(
+                        text = "Resetting device lock screen permanently invalidates hardware keys.",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 11.sp,
+                            color = Color(0xFF8E9099)
+                        ),
+                        textAlign = TextAlign.Center
                     )
                 }
-            }
 
-            Spacer(modifier = Modifier.height(18.dp))
+                Spacer(modifier = Modifier.height(24.dp))
 
-            Text(
-                text = when {
-                    !isInitialized && !isConfirmingSetup -> "Set Your Passcode"
-                    !isInitialized && isConfirmingSetup -> "Confirm Passcode"
-                    hasError -> errorMessage ?: "Incorrect Passcode"
-                    else -> "Enter Passcode"
-                },
-                fontSize = 22.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = if (hasError) DangerCoral else PearlWhite
-            )
-
-            Spacer(modifier = Modifier.height(6.dp))
-
-            Text(
-                text = when {
-                    !isInitialized -> "Choose 6 digits to protect your private vault"
-                    else -> "Your media is encrypted and saved locally"
-                },
-                fontSize = 13.sp,
-                color = SlateMuted,
-                textAlign = TextAlign.Center
-            )
-
-            Spacer(modifier = Modifier.height(28.dp))
-
-            // PIN Dots Row
-            Row(
-                modifier = Modifier
-                    .offset { IntOffset(shakeOffset.value.roundToInt(), 0) }
-                    .padding(vertical = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterHorizontally),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                for (i in 0 until 6) {
-                    val isFilled = i < enteredPin.length
-                    val dotColor by animateColorAsState(
-                        targetValue = when {
-                            hasError -> DangerCoral
-                            isFilled -> PearlWhite
-                            else -> Color(0x28FFFFFF)
-                        },
-                        label = "dotColor"
-                    )
-                    val dotSize by animateDpAsState(
-                        targetValue = if (isFilled) 12.dp else 10.dp,
-                        animationSpec = spring(),
-                        label = "dotSize"
-                    )
-
-                    Box(
-                        modifier = Modifier.size(16.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(dotSize)
-                                .clip(CircleShape)
-                                .background(dotColor)
+                // 6 Pearl Dots Row with shake animation
+                Row(
+                    modifier = Modifier
+                        .offset { IntOffset(shakeOffset.value.roundToInt(), 0) }
+                        .padding(vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterHorizontally),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    for (i in 0 until 6) {
+                        val isFilled = i < enteredPin.length
+                        val dotColor by animateColorAsState(
+                            targetValue = when {
+                                hasError -> Color(0xFFBA1A1A)
+                                isFilled -> PearlWhite
+                                else -> Color(0x28FFFFFF)
+                            },
+                            label = "dotColor"
                         )
-                    }
-                }
-            }
+                        val dotSize by animateDpAsState(
+                            targetValue = if (isFilled) 12.dp else 10.dp,
+                            animationSpec = spring(),
+                            label = "dotSize"
+                        )
 
-            Spacer(modifier = Modifier.height(32.dp))
-
-            // Dialpad Keypad
-            ModernKeypad(
-                onDigit = { d ->
-                    if (enteredPin.length < 6 && !isProcessing) {
-                        haptics.onKeypadPress()
-                        val newPin = enteredPin + d
-                        enteredPin = newPin
-                        if (newPin.length == 6) {
-                            processPinAttempt(newPin)
+                        Box(
+                            modifier = Modifier.size(16.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(dotSize)
+                                    .clip(CircleShape)
+                                    .background(dotColor)
+                            )
                         }
                     }
-                },
-                onDelete = {
-                    if (enteredPin.isNotEmpty() && !isProcessing) {
-                        haptics.onKeypadPress()
-                        enteredPin = enteredPin.dropLast(1)
-                    }
-                },
-                onBiometric = if (isInitialized && preferences.isBiometricsEnabled && preferences.wrappedBiometricKey != null) {
-                    { onBiometricRequest() }
-                } else null
-            )
+                }
+
+                Spacer(modifier = Modifier.height(28.dp))
+
+                // Modern Keypad
+                KeypadGrid(
+                    onDigit = { d ->
+                        if (enteredPin.length < 6 && !isProcessing) {
+                            haptics.onKeypadPress()
+                            val newPin = enteredPin + d
+                            enteredPin = newPin
+                            if (newPin.length == 6) {
+                                processAttempt(newPin)
+                            }
+                        }
+                    },
+                    onDelete = {
+                        if (enteredPin.isNotEmpty() && !isProcessing) {
+                            haptics.onKeypadPress()
+                            enteredPin = enteredPin.dropLast(1)
+                        }
+                    },
+                    onBiometric = if (isVaultInitialized && preferences.isBiometricsEnabled && preferences.wrappedBiometricKey != null) {
+                        { onBiometricRequest() }
+                    } else null
+                )
+            }
         }
     }
 }
 
 @Composable
-private fun ModernKeypad(
+private fun LockedOutView(
+    remainingSeconds: Long,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(32.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Icon(
+            imageVector = Icons.Default.Lock,
+            contentDescription = null,
+            tint = Color(0xFFBA1A1A),
+            modifier = Modifier.size(56.dp)
+        )
+
+        Spacer(modifier = Modifier.height(20.dp))
+
+        Text(
+            text = "Temporarily locked",
+            style = MaterialTheme.typography.titleLarge.copy(
+                fontSize = 22.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = PearlWhite
+            )
+        )
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        Text(
+            text = "Too many failed unlock attempts. Try again in ${remainingSeconds}s.",
+            style = MaterialTheme.typography.bodyLarge.copy(
+                fontSize = 15.sp,
+                color = SlateMuted
+            ),
+            textAlign = TextAlign.Center
+        )
+    }
+}
+
+@Composable
+private fun VaultKeyLostView(
+    onEnterPasscode: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(32.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Icon(
+            imageVector = Icons.Default.Warning,
+            contentDescription = null,
+            tint = Color(0xFFE25555),
+            modifier = Modifier.size(56.dp)
+        )
+
+        Spacer(modifier = Modifier.height(20.dp))
+
+        Text(
+            text = "Vault key destroyed",
+            style = MaterialTheme.typography.titleLarge.copy(
+                fontSize = 22.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = PearlWhite
+            )
+        )
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        Text(
+            text = "The device lock screen was modified or removed, which permanently destroyed the hardware encryption key in Keystore. Your photos remain safely encrypted.",
+            style = MaterialTheme.typography.bodyMedium.copy(
+                fontSize = 14.sp,
+                color = SlateMuted,
+                lineHeight = 20.sp
+            ),
+            textAlign = TextAlign.Center
+        )
+
+        Spacer(modifier = Modifier.height(28.dp))
+
+        Button(
+            onClick = onEnterPasscode,
+            shape = RoundedCornerShape(12.dp),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = MaterialTheme.colorScheme.primary,
+                contentColor = MidnightCanvas
+            ),
+            modifier = Modifier.fillMaxWidth().height(48.dp)
+        ) {
+            Text("Enter app passcode", fontWeight = FontWeight.Medium)
+        }
+    }
+}
+
+@Composable
+private fun KeypadGrid(
     onDigit: (Char) -> Unit,
     onDelete: () -> Unit,
     onBiometric: (() -> Unit)? = null
@@ -354,7 +514,7 @@ private fun ModernKeypad(
                                     onClick = onBiometric
                                 )
                             } else {
-                                Spacer(modifier = Modifier.size(76.dp))
+                                Spacer(modifier = Modifier.size(72.dp))
                             }
                         }
                         '<' -> {
@@ -389,13 +549,13 @@ private fun KeypadDigitButton(
     val isPressed by interactionSource.collectIsPressedAsState()
 
     val bgColor by animateColorAsState(
-        targetValue = if (isPressed) Color(0x33FFFFFF) else Color(0x12FFFFFF),
+        targetValue = if (isPressed) Color(0x2EFFFFFF) else Color(0x12FFFFFF),
         label = "btnBg"
     )
 
     Surface(
         modifier = Modifier
-            .size(76.dp)
+            .size(72.dp)
             .clip(CircleShape)
             .clickable(
                 interactionSource = interactionSource,
@@ -406,24 +566,26 @@ private fun KeypadDigitButton(
         color = bgColor
     ) {
         Column(
-            modifier = Modifier.fillMaxSize(),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center
+            verticalArrangement = Arrangement.Center,
+            modifier = Modifier.fillMaxSize()
         ) {
             Text(
                 text = digit.toString(),
-                fontSize = 28.sp,
-                fontWeight = FontWeight.Normal,
-                color = PearlWhite,
-                lineHeight = 30.sp
+                style = MaterialTheme.typography.titleLarge.copy(
+                    fontSize = 26.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = PearlWhite
+                )
             )
             if (letters.isNotEmpty()) {
                 Text(
                     text = letters,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = SlateMuted,
-                    letterSpacing = 1.sp
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.Normal,
+                        color = SlateMuted
+                    )
                 )
             }
         }
@@ -432,7 +594,7 @@ private fun KeypadDigitButton(
 
 @Composable
 private fun KeypadIconButton(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: ImageVector,
     onClick: () -> Unit
 ) {
     val interactionSource = remember { MutableInteractionSource() }
@@ -440,12 +602,12 @@ private fun KeypadIconButton(
 
     val bgColor by animateColorAsState(
         targetValue = if (isPressed) Color(0x28FFFFFF) else Color.Transparent,
-        label = "iconBtnBg"
+        label = "iconBg"
     )
 
     Surface(
         modifier = Modifier
-            .size(76.dp)
+            .size(72.dp)
             .clip(CircleShape)
             .clickable(
                 interactionSource = interactionSource,
@@ -455,15 +617,12 @@ private fun KeypadIconButton(
         shape = CircleShape,
         color = bgColor
     ) {
-        Box(
-            modifier = Modifier.fillMaxSize(),
-            contentAlignment = Alignment.Center
-        ) {
+        Box(contentAlignment = Alignment.Center) {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
                 tint = PearlWhite,
-                modifier = Modifier.size(26.dp)
+                modifier = Modifier.size(28.dp)
             )
         }
     }

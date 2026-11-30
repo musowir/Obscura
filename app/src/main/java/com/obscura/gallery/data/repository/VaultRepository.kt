@@ -206,9 +206,7 @@ class VaultRepository(private val context: Context) {
         blobFile.writeBytes(encryptedBlob)
 
         // Cache thumbnail in memory
-        if (thumbBitmap != null) {
-            thumbnailCache.put(mediaId, thumbBitmap)
-        }
+        thumbnailCache.put(mediaId, thumbBitmap)
 
         val item = EncryptedMedia(
             id = mediaId,

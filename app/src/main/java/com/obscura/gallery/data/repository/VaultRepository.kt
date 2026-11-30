@@ -297,11 +297,7 @@ class VaultRepository(private val context: Context) {
     suspend fun deleteMedia(media: EncryptedMedia) = withContext(Dispatchers.IO) {
         val blobFile = File(blobsDir, media.blobFileName)
         if (blobFile.exists()) {
-            // Overwrite with zeroes before deletion (anti-forensic shred)
-            try {
-                val zeroes = ByteArray(blobFile.length().toInt().coerceAtMost(65536))
-                FileOutputStream(blobFile).use { it.write(zeroes) }
-            } catch (ignored: Exception) {}
+            // Delete = crypto-erase: remove the physical file and purge its key record
             blobFile.delete()
         }
 

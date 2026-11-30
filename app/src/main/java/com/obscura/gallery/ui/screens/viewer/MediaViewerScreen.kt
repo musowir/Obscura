@@ -388,7 +388,7 @@ fun MediaViewerScreen(
                 title = { Text("Permanently Shred Media?", color = PearlWhite, fontWeight = FontWeight.Bold) },
                 text = {
                     Text(
-                        "This will overwrite the encrypted blob bytes with zeros before deletion from device storage. This action is irreversible.",
+                        "This will permanently delete this item and destroy its encryption key. This action is irreversible.",
                         color = SlateMuted,
                         fontSize = 14.sp
                     )

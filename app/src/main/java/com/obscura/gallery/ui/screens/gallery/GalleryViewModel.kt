@@ -1,6 +1,7 @@
 package com.obscura.gallery.ui.screens.gallery
 
 import android.app.Application
+import android.content.Context
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -10,6 +11,7 @@ import com.obscura.gallery.data.model.EncryptedMedia
 import com.obscura.gallery.data.model.VaultSession
 import com.obscura.gallery.data.repository.VaultPreferences
 import com.obscura.gallery.data.repository.VaultRepository
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -17,6 +19,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.FileInputStream
+import java.io.InputStream
 
 class GalleryViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -99,34 +104,86 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
         _selectedMediaIds.value = emptySet()
     }
 
-    fun importUris(uris: List<Uri>, albumId: String = EncryptedMedia.DEFAULT_ALBUM_ID) {
+    fun showPickerCancelledMessage() {
+        _importMessage.value = "Photo picker closed without selections"
+    }
+
+    fun importUris(
+        context: Context,
+        uris: List<Uri>,
+        albumId: String = EncryptedMedia.DEFAULT_ALBUM_ID
+    ) {
         viewModelScope.launch {
             _isImporting.value = true
             var importedCount = 0
-            val contentResolver = app.contentResolver
+            val errors = mutableListOf<String>()
 
-            for (uri in uris) {
-                try {
-                    val mimeType = contentResolver.getType(uri) ?: "image/jpeg"
-                    contentResolver.openInputStream(uri)?.use { stream ->
-                        val result = repository.importImage(stream, mimeType, albumId)
-                        if (result != null) importedCount++
+            // Keep exemption active throughout the entire import and encryption pipeline
+            VaultSession.isPickerActive = true
+
+            try {
+                val contentResolver = context.contentResolver
+
+                withContext(Dispatchers.IO) {
+                    for ((index, uri) in uris.withIndex()) {
+                        try {
+                            val mimeType = try {
+                                contentResolver.getType(uri)
+                            } catch (_: Exception) {
+                                null
+                            } ?: "image/jpeg"
+
+                            // Robust input stream acquisition: try openInputStream, fallback to openFileDescriptor
+                            val stream: InputStream? = try {
+                                contentResolver.openInputStream(uri)
+                            } catch (_: Exception) {
+                                null
+                            } ?: try {
+                                contentResolver.openFileDescriptor(uri, "r")?.let { pfd ->
+                                    FileInputStream(pfd.fileDescriptor)
+                                }
+                            } catch (_: Exception) {
+                                null
+                            }
+
+                            if (stream == null) {
+                                errors.add("Could not open stream for photo #${index + 1}")
+                                continue
+                            }
+
+                            val result = stream.use { inStream ->
+                                repository.importImage(inStream, mimeType, albumId)
+                            }
+
+                            if (result != null) {
+                                importedCount++
+                            } else {
+                                errors.add("Encryption failed for photo #${index + 1}")
+                            }
+                        } catch (t: Throwable) {
+                            errors.add("Photo #${index + 1}: ${t.javaClass.simpleName} ${t.message ?: ""}".trim())
+                        }
                     }
-                } catch (e: Exception) {
-                    _importMessage.value = "Error reading photo: ${e.message}"
                 }
+            } finally {
+                _isImporting.value = false
+                VaultSession.isPickerActive = false
+                VaultSession.updateInteraction()
             }
-
-            _isImporting.value = false
-            VaultSession.isPickerActive = false
-            VaultSession.updateInteraction()
 
             if (importedCount > 0) {
-                _importMessage.value = "Successfully encrypted & secured $importedCount items"
-            } else if (_importMessage.value == null) {
-                _importMessage.value = "No photos were imported"
+                val errSuffix = if (errors.isNotEmpty()) " (${errors.size} failed)" else ""
+                _importMessage.value = "Secured $importedCount item${if (importedCount == 1) "" else "s"} into vault$errSuffix"
+            } else if (errors.isNotEmpty()) {
+                _importMessage.value = errors.first()
+            } else {
+                _importMessage.value = "No photos could be imported"
             }
         }
+    }
+
+    fun importUris(uris: List<Uri>, albumId: String = EncryptedMedia.DEFAULT_ALBUM_ID) {
+        importUris(app, uris, albumId)
     }
 
     fun deleteSelected() {

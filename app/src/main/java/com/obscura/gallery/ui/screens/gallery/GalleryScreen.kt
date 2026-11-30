@@ -64,6 +64,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -105,21 +106,42 @@ fun GalleryScreen(
         }
     }
 
-    // Native Android Photo & Video Picker (100% compatible with Android 11-15)
+    val context = LocalContext.current
+
+    // Native Android Photo Picker (supports up to 100 images)
     val pickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickMultipleVisualMedia()
+        contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 100)
     ) { uris ->
-        VaultSession.isPickerActive = false
         if (!uris.isNullOrEmpty()) {
-            viewModel.importUris(uris)
+            viewModel.importUris(context, uris)
+        } else {
+            VaultSession.isPickerActive = false
+            viewModel.showPickerCancelledMessage()
+        }
+    }
+
+    // Document/File picker fallback (for devices with non-standard OEM photo pickers)
+    val docPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetMultipleContents()
+    ) { uris ->
+        if (!uris.isNullOrEmpty()) {
+            viewModel.importUris(context, uris)
+        } else {
+            VaultSession.isPickerActive = false
+            viewModel.showPickerCancelledMessage()
         }
     }
 
     fun launchPicker() {
         VaultSession.isPickerActive = true
         pickerLauncher.launch(
-            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
+            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
         )
+    }
+
+    fun launchDocPicker() {
+        VaultSession.isPickerActive = true
+        docPickerLauncher.launch("image/*")
     }
 
     Scaffold(
@@ -275,6 +297,23 @@ fun GalleryScreen(
                                 text = "Import photos",
                                 fontWeight = FontWeight.Medium,
                                 fontSize = 15.sp
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.height(12.dp))
+
+                        OutlinedButton(
+                            onClick = { launchDocPicker() },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                        ) {
+                            Text(
+                                text = "Choose from files",
+                                fontWeight = FontWeight.Medium,
+                                fontSize = 15.sp,
+                                color = PearlWhite
                             )
                         }
                     }

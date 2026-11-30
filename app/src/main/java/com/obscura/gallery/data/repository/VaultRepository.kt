@@ -121,10 +121,14 @@ class VaultRepository(private val context: Context) {
 
         // Derive deterministic per-file key from session's blobWrapKey and mediaId
         val material = VaultSessionManager.keyMaterial
-        val isDeterministic = material != null
-        val fileKey = material?.withBlobWrapKey { wrapKey ->
-            KeyHierarchy.deriveFileKey(wrapKey, mediaId)
-        } ?: KeyHierarchy.generateFileKey().also { perFileKeys[mediaId] = it }
+        val isDeterministic = material != null && material.isAlive
+        val fileKey = if (isDeterministic) {
+            material!!.withBlobWrapKey { wrapKey ->
+                KeyHierarchy.deriveFileKey(wrapKey, mediaId)
+            }
+        } else {
+            KeyHierarchy.generateFileKey().also { perFileKeys[mediaId] = it }
+        }
 
         // Encrypt with StreamingContainerV2 into BlobStore with atomic rename
         val byteIn = ByteArrayInputStream(rawImageBytes)
@@ -190,10 +194,14 @@ class VaultRepository(private val context: Context) {
      */
     suspend fun getFullMedia(media: EncryptedMedia): DecryptedPayload? = withContext(Dispatchers.IO) {
         val material = VaultSessionManager.keyMaterial
-        val isDeterministic = material != null
-        val fileKey = material?.withBlobWrapKey { wrapKey ->
-            KeyHierarchy.deriveFileKey(wrapKey, media.id)
-        } ?: perFileKeys[media.id] ?: return@withContext null
+        val isDeterministic = material != null && material.isAlive
+        val fileKey = if (isDeterministic) {
+            material!!.withBlobWrapKey { wrapKey ->
+                KeyHierarchy.deriveFileKey(wrapKey, media.id)
+            }
+        } else {
+            perFileKeys[media.id] ?: return@withContext null
+        }
 
         val blobFile = blobStore.resolveBlobFile(media.blobFileName)
         if (!blobFile.exists()) {

@@ -1,0 +1,7 @@
+<resources>
+    <style name="Theme.Obscura" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="android:statusBarColor">@color/black</item>
+        <item name="android:navigationBarColor">@color/black</item>
+        <item name="android:windowBackground">@color/obsidian_background</item>
+    </style>
+</resources>

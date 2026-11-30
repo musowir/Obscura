@@ -3,7 +3,7 @@ package com.obscura.gallery
 import android.app.Activity
 import android.app.Application
 import android.os.Bundle
-import com.obscura.gallery.data.model.VaultSession
+import com.obscura.gallery.core.session.VaultSessionManager
 import com.obscura.gallery.data.repository.VaultPreferences
 import com.obscura.gallery.data.repository.VaultRepository
 
@@ -22,6 +22,11 @@ class ObscuraApp : Application(), Application.ActivityLifecycleCallbacks {
         preferences = VaultPreferences(this)
         repository = VaultRepository(this)
 
+        // Register memory cleaner callback with VaultSessionManager
+        VaultSessionManager.registerMemoryCleaner {
+            repository.purgeMemoryCache()
+        }
+
         registerActivityLifecycleCallbacks(this)
     }
 
@@ -32,11 +37,8 @@ class ObscuraApp : Application(), Application.ActivityLifecycleCallbacks {
     override fun onActivityStopped(activity: Activity) {
         activeActivities--
         if (activeActivities <= 0) {
-            // App went into background: lock only if not in middle of external picker
-            if (preferences.autoLockTimeoutSeconds == 0 && !VaultSession.isPickerActive) {
-                VaultSession.lock()
-                repository.purgeMemoryCache()
-            }
+            // App went into background: lock immediately unless an explicit exemption is held
+            VaultSessionManager.onActivityStopped(activity)
         }
     }
 
@@ -49,7 +51,7 @@ class ObscuraApp : Application(), Application.ActivityLifecycleCallbacks {
 
     override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {}
     override fun onActivityResumed(activity: Activity) {
-        VaultSession.updateInteraction()
+        VaultSessionManager.updateInteraction()
     }
     override fun onActivityPaused(activity: Activity) {}
     override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) {}

@@ -67,3 +67,29 @@ Verify that removing or modifying the Android OS lock screen permanently invalid
 - No unhandled exceptions or crashes.
 - No silent vault erasure.
 - Clear guidance explaining hardware invalidation and providing the recovery path.
+
+---
+
+## Test 4: Background Lock (<1s), Recents Privacy Mask, and Exemption Tokens (P1-7)
+
+### Objective
+Verify that leaving the app locks the vault and wipes keys from memory in less than one second, that the recent-apps switcher shows only a blank neutral privacy mask, and that external photo pickers / camera are properly exempted via tokens.
+
+### Preconditions
+- Vault setup complete, app unlocked.
+
+### Procedure
+1. **Immediate Background Lock:**
+   - With the vault open, press the **Home** button or gesture to return to the Android home screen.
+   - Observe in `logcat` or memory inspector: `VaultSessionManager.lock()` fires immediately on `onActivityStopped`, key buffers in `VaultKeyMaterial` are wiped with zeroes, and memory caches are evicted.
+   - Re-launch Obscura from the launcher: verify the app immediately presents the aperture lock screen and is locked.
+2. **Recents Privacy Mask & FLAG_SECURE:**
+   - While Obscura is running, open the Android Recent Apps / Overview switcher.
+   - Verify that the app preview snapshot is completely blank (neutral OLED dark canvas with zero thumbnails, zero metadata, and zero logo).
+   - Attempt to take a screenshot or screen recording while in Obscura: verify Android blocks the capture with `"Can't take screenshot due to security policy"` (`FLAG_SECURE`).
+3. **Exemption Tokens (Photo Picker & Camera):**
+   - Tap **Import** to launch the Android Photo Picker (`ActivityResultContracts.GetMultipleContents`).
+   - Notice Obscura transitions to `onStop()` behind the system picker dialog.
+   - Select a photo or cancel the picker.
+   - Verify Obscura returns to the foreground still unlocked, without requiring a passcode re-entry, because the system picker holds an active `ExemptionToken`.
+   - Now press **Home**: verify the token was released and the app immediately locks.

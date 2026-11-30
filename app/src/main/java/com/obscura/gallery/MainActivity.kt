@@ -39,6 +39,7 @@ import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.launch
 import com.obscura.gallery.crypto.BiometricKeyManager
+import com.obscura.gallery.core.session.VaultSessionManager
 import com.obscura.gallery.data.model.VaultSession
 import com.obscura.gallery.ui.navigation.Screen
 import com.obscura.gallery.ui.screens.albums.AlbumDetailScreen
@@ -70,19 +71,29 @@ class MainActivity : FragmentActivity() {
         val preferences = app.preferences
         val repository = app.repository
 
-        // Apply anti-screenshot & recent-apps screen privacy
-        updateScreenSecurity(preferences.isAntiScreenshotEnabled)
+        // Enforce FLAG_SECURE by default & recent-apps screenshot protection per Agent Brief §5 (P1-7)
+        window.setFlags(
+            WindowManager.LayoutParams.FLAG_SECURE,
+            WindowManager.LayoutParams.FLAG_SECURE
+        )
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+            setRecentsScreenshotEnabled(false)
+        }
 
         setContent {
             ObscuraTheme {
                 val isUnlocked by VaultSession.isUnlocked.collectAsState()
+                val isPrivacyMaskActive by VaultSessionManager.isPrivacyMaskActive.collectAsState()
                 var currentScreen by remember { mutableStateOf<Screen>(Screen.Gallery) }
 
-                LaunchedEffect(preferences.isAntiScreenshotEnabled) {
-                    updateScreenSecurity(preferences.isAntiScreenshotEnabled)
-                }
-
-                if (!isUnlocked) {
+                if (isPrivacyMaskActive) {
+                    // Blank neutral privacy mask (no logo, no previews) for recent-apps switcher
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(MidnightCanvas)
+                    )
+                } else if (!isUnlocked) {
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -235,15 +246,25 @@ class MainActivity : FragmentActivity() {
         }
     }
 
+    override fun onPause() {
+        super.onPause()
+        VaultSessionManager.setPrivacyMask(true)
+    }
+
     override fun onResume() {
         super.onResume()
+        VaultSessionManager.setPrivacyMask(false)
         val app = application as ObscuraApp
         if (VaultSession.isUnlocked.value && VaultSession.shouldAutoLock(app.preferences.autoLockTimeoutSeconds)) {
             VaultSession.lock()
-            app.repository.purgeMemoryCache()
         } else {
             VaultSession.updateInteraction()
         }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        VaultSessionManager.onActivityStopped(this)
     }
 
     private fun updateScreenSecurity(enable: Boolean) {

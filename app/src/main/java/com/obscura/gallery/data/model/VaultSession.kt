@@ -1,63 +1,84 @@
 package com.obscura.gallery.data.model
 
-import com.obscura.gallery.crypto.SecureMemory
-import kotlinx.coroutines.flow.MutableStateFlow
+import com.obscura.gallery.core.session.ExemptionToken
+import com.obscura.gallery.core.session.ExemptionType
+import com.obscura.gallery.core.session.VaultKeyMaterial
+import com.obscura.gallery.core.session.VaultSessionManager
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import javax.crypto.SecretKey
+import javax.crypto.spec.SecretKeySpec
 
 /**
- * Singleton managing the active authenticated in-memory vault session.
- * Master keys are zeroized upon lock.
+ * Facade for vault session management, delegating to [VaultSessionManager]
+ * to enforce memory hygiene, buffer zeroing, and external activity exemption tokens.
  */
 object VaultSession {
 
-    private val _isUnlocked = MutableStateFlow(false)
-    val isUnlocked: StateFlow<Boolean> = _isUnlocked.asStateFlow()
+    val isUnlocked: StateFlow<Boolean>
+        get() = VaultSessionManager.isUnlocked
 
-    private val _isDecoyMode = MutableStateFlow(false)
-    val isDecoyMode: StateFlow<Boolean> = _isDecoyMode.asStateFlow()
+    val isDecoyMode: StateFlow<Boolean>
+        get() = VaultSessionManager.isDecoyMode
 
-    var activeMasterKey: SecretKey? = null
-        private set
-
-    var lastInteractionTime: Long = System.currentTimeMillis()
-        private set
+    val keyMaterial: VaultKeyMaterial?
+        get() = VaultSessionManager.keyMaterial
 
     /**
-     * Set to true when an external picker (Photo Picker, SAF, Camera) is in flight.
-     * Prevents onStop/onResume from prematurely locking the vault.
+     * Legacy compatibility property.
+     * Note: Prefer using [VaultSessionManager.keyMaterial] with raw buffer zeroing guarantees.
      */
-    var isPickerActive: Boolean = false
+    val activeMasterKey: SecretKey?
+        get() = VaultSessionManager.keyMaterial?.withVmk { SecretKeySpec(it, "AES") }
+
+    val lastInteractionTime: Long
+        get() = VaultSessionManager.lastInteractionTime
+
+    private var activePickerExemption: ExemptionToken? = null
+
+    /**
+     * Legacy compatibility flag. Setting to true acquires an [ExemptionToken]
+     * for system pickers; setting to false releases it.
+     */
+    var isPickerActive: Boolean
+        get() = VaultSessionManager.hasActiveExemption()
+        set(value) {
+            if (value) {
+                if (activePickerExemption == null || !activePickerExemption!!.isValid()) {
+                    activePickerExemption = VaultSessionManager.acquireExemption(ExemptionType.SYSTEM_PICKER)
+                }
+            } else {
+                activePickerExemption?.release()
+                activePickerExemption = null
+            }
+        }
 
     fun unlock(key: SecretKey, isDecoy: Boolean = false) {
-        this.activeMasterKey = key
-        this._isDecoyMode.value = isDecoy
-        this._isUnlocked.value = true
-        this.lastInteractionTime = System.currentTimeMillis()
-        this.isPickerActive = false
+        VaultSessionManager.unlock(key, isDecoy)
+    }
+
+    fun unlock(vmkBytes: ByteArray, isDecoy: Boolean = false) {
+        VaultSessionManager.unlock(vmkBytes, isDecoy)
+    }
+
+    fun unlock(material: VaultKeyMaterial, isDecoy: Boolean = false) {
+        VaultSessionManager.unlock(material, isDecoy)
     }
 
     fun updateInteraction() {
-        lastInteractionTime = System.currentTimeMillis()
+        VaultSessionManager.updateInteraction()
     }
 
     fun lock(force: Boolean = false) {
-        if (isPickerActive && !force) return
-        activeMasterKey?.encoded?.let { rawBytes ->
-            SecureMemory.wipe(rawBytes)
-        }
-        activeMasterKey = null
-        _isUnlocked.value = false
-        _isDecoyMode.value = false
-        isPickerActive = false
+        activePickerExemption?.release()
+        activePickerExemption = null
+        VaultSessionManager.lock(force)
     }
 
     fun shouldAutoLock(timeoutSeconds: Int): Boolean {
-        if (!_isUnlocked.value) return false
-        if (isPickerActive) return false
-        if (timeoutSeconds <= 0) return true
-        val elapsed = (System.currentTimeMillis() - lastInteractionTime) / 1000
-        return elapsed >= timeoutSeconds
+        return VaultSessionManager.shouldAutoLock(timeoutSeconds)
+    }
+
+    fun acquireExemption(type: ExemptionType): ExemptionToken {
+        return VaultSessionManager.acquireExemption(type)
     }
 }

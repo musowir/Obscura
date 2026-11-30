@@ -5,7 +5,6 @@ import com.obscura.gallery.data.model.EncryptedMedia
 
 sealed class Screen {
     object Lock : Screen()
-    object Calculator : Screen()
     object Gallery : Screen()
     object Albums : Screen()
     data class AlbumDetail(val album: Album) : Screen()

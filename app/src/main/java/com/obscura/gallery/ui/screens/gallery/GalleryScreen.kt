@@ -315,24 +315,6 @@ fun GalleryScreen(
                                     fontSize = 15.sp
                                 )
                             }
-
-                            Spacer(modifier = Modifier.height(10.dp))
-
-                            OutlinedButton(
-                                onClick = { viewModel.generateSampleMedia() },
-                                border = BorderStroke(1.dp, HairlineBorder),
-                                shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(48.dp)
-                            ) {
-                                Text(
-                                    text = "Generate 3 Test Photos",
-                                    color = PearlWhite,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Medium
-                                )
-                            }
                         }
                     }
                 }

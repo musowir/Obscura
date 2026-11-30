@@ -102,12 +102,11 @@ TITANIUM SMOKE ──  #F0F3F8  (High-emphasis typography, primary icons, 95% co
 
 | Semantic Role | Token | Hex | On-Color | Container | On-Container |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **Primary (Security)** | `CyberEmerald` | `#00F0A0` | `#003822` | `#005234` | `#66FFC2` |
-| **Secondary (Warning)**| `PhosphorAmber`| `#FFB236` | `#452B00` | `#633F00` | `#FFDDB3` |
-| **Error (Destruction)** | `ThermalCrimson`| `#FF3B56` | `#4B000E` | `#680016` | `#FFB3BC` |
-| **Neutral Primary** | `TitaniumWhite` | `#F0F3F8` | `#08090B` | `#1E2228` | `#D6DDE7` |
-| **Neutral Secondary** | `TitaniumMuted`| `#9BA3AF` | `#0D0F13` | `#16191E` | `#828B99` |
-| **Neutral Cryptographic**| `CryptoMuted`| `#586272` | `#08090B` | `#0F1115` | `#464E5B` |
+| **Primary** | `PearlBlue` | `#60A5FA` | `#090B0E` | `#1E3A8A` | `#93C5FD` |
+| **Destruction**| `DangerCoral` | `#F87171` | `#090B0E` | `#7F1D1D` | `#FECACA` |
+| **Favorite** | `FavoriteGold` | `#FBBF24` | `#090B0E` | `#78350F` | `#FDE68A` |
+| **Neutral Primary** | `PearlWhite` | `#F8FAFC` | `#090B0E` | `#202532` | `#F8FAFC` |
+| **Neutral Secondary** | `SlateMuted` | `#94A3B8` | `#090B0E` | `#171B24` | `#E2E8F0` |
 
 ---
 

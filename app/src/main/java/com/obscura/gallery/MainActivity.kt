@@ -45,7 +45,6 @@ import com.obscura.gallery.ui.screens.albums.AlbumDetailScreen
 import com.obscura.gallery.ui.screens.albums.AlbumsScreen
 import com.obscura.gallery.ui.screens.gallery.GalleryScreen
 import com.obscura.gallery.ui.screens.gallery.GalleryViewModel
-import com.obscura.gallery.ui.screens.lock.CalculatorDisguiseScreen
 import com.obscura.gallery.ui.screens.lock.LockScreen
 import com.obscura.gallery.ui.screens.search.SearchScreen
 import com.obscura.gallery.ui.screens.settings.SettingsScreen
@@ -89,20 +88,12 @@ class MainActivity : FragmentActivity() {
                             .fillMaxSize()
                             .background(MidnightCanvas)
                     ) {
-                        if (preferences.isCamouflageEnabled) {
-                            CalculatorDisguiseScreen(
-                                preferences = preferences,
-                                repository = repository,
-                                onUnlocked = { currentScreen = Screen.Gallery }
-                            )
-                        } else {
-                            LockScreen(
-                                preferences = preferences,
-                                repository = repository,
-                                onUnlocked = { currentScreen = Screen.Gallery },
-                                onBiometricRequest = { launchBiometricPrompt() }
-                            )
-                        }
+                        LockScreen(
+                            preferences = preferences,
+                            repository = repository,
+                            onUnlocked = { currentScreen = Screen.Gallery },
+                            onBiometricRequest = { launchBiometricPrompt() }
+                        )
                     }
                 } else {
                     val showBottomNav = currentScreen !is Screen.Viewer

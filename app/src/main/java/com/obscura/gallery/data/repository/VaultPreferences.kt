@@ -17,7 +17,6 @@ class VaultPreferences(context: Context) {
         private const val KEY_VERIFY_HASH = "vault_verify_hash"
         private const val KEY_DECOY_SALT = "decoy_salt"
         private const val KEY_DECOY_VERIFY_HASH = "decoy_verify_hash"
-        private const val KEY_CAMOUFLAGE = "is_camouflage_enabled"
         private const val KEY_ANTI_SCREENSHOT = "is_anti_screenshot"
         private const val KEY_AUTOLOCK_SECONDS = "autolock_seconds"
         private const val KEY_BIOMETRICS = "is_biometrics_enabled"
@@ -55,10 +54,6 @@ class VaultPreferences(context: Context) {
 
     val isDecoyInitialized: Boolean
         get() = decoySalt != null && decoyVerificationHash != null
-
-    var isCamouflageEnabled: Boolean
-        get() = prefs.getBoolean(KEY_CAMOUFLAGE, false)
-        set(value) = prefs.edit().putBoolean(KEY_CAMOUFLAGE, value).apply()
 
     var isAntiScreenshotEnabled: Boolean
         get() = prefs.getBoolean(KEY_ANTI_SCREENSHOT, true)

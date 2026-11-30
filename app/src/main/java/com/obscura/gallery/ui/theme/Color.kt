@@ -30,26 +30,6 @@ val SpecularBrush = Brush.verticalGradient(
     listOf(Color(0x24FFFFFF), Color(0x05FFFFFF))
 )
 
-// Mappings for calm aesthetic compatibility
-val CanvasBlack = MidnightCanvas
-val ObsidianBase = MidnightSurface
-val CyberEmerald = PearlBlue
-val PhosphorAmber = FavoriteGold
-val ThermalCrimson = DangerCoral
-val TitaniumSmoke = PearlWhite
-val TitaniumMuted = SlateMuted
-val TitaniumGhost = SlateDark
-val BorderSubsurface = HairlineBorder
-val BorderActive = HairlineActive
-val BorderDanger = DangerCoral
-val SurfaceContainerLowest = MidnightCanvas
-val SurfaceContainerLow = MidnightSurface
-val SurfaceContainer = MidnightCard
-val SurfaceContainerHigh = MidnightCardElevated
-val SurfaceContainerHighest = MidnightGlass
-val SpecularBorderBrush = SpecularBrush
-val TitaniumWhite = PearlWhite
-
 data class ObscuraPalette(
     val canvas: Color = MidnightCanvas,
     val surface: Color = MidnightSurface,

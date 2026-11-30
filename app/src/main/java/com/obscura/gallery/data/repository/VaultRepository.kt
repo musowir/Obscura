@@ -374,60 +374,6 @@ class VaultRepository(private val context: Context) {
         thumbnailCache.evictAll()
     }
 
-    /**
-     * Generates 3 initial encrypted sample photos directly in memory
-     * so the user can immediately experience the encrypted gallery.
-     */
-    suspend fun generateSampleMedia() = withContext(Dispatchers.IO) {
-        val samples = listOf(
-            Triple("EMERALD CIPHER", "#00F0A0", "#08090B"),
-            Triple("PHOSPHOR VAULT", "#FFB236", "#13161C"),
-            Triple("TITANIUM OBSCURA", "#F0F3F8", "#191D24")
-        )
-
-        for ((title, primaryHex, bgHex) in samples) {
-            val bitmap = Bitmap.createBitmap(1080, 1080, Bitmap.Config.ARGB_8888).apply {
-                val canvas = android.graphics.Canvas(this)
-                val bgPaint = android.graphics.Paint().apply {
-                    color = android.graphics.Color.parseColor(bgHex)
-                }
-                canvas.drawRect(0f, 0f, 1080f, 1080f, bgPaint)
-
-                // Accent decorative geometric grid
-                val accentPaint = android.graphics.Paint().apply {
-                    color = android.graphics.Color.parseColor(primaryHex)
-                    strokeWidth = 6f
-                    style = android.graphics.Paint.Style.STROKE
-                    isAntiAlias = true
-                }
-                canvas.drawCircle(540f, 540f, 320f, accentPaint)
-                canvas.drawRect(340f, 340f, 740f, 740f, accentPaint)
-
-                // Label
-                val textPaint = android.graphics.Paint().apply {
-                    color = android.graphics.Color.WHITE
-                    textSize = 42f
-                    isAntiAlias = true
-                    textAlign = android.graphics.Paint.Align.CENTER
-                }
-                canvas.drawText(title, 540f, 550f, textPaint)
-
-                val subPaint = android.graphics.Paint().apply {
-                    color = android.graphics.Color.parseColor(primaryHex)
-                    textSize = 24f
-                    isAntiAlias = true
-                    textAlign = android.graphics.Paint.Align.CENTER
-                }
-                canvas.drawText("AES-256-GCM • ZERO KNOWLEDGE", 540f, 620f, subPaint)
-            }
-
-            val baos = ByteArrayOutputStream()
-            bitmap.compress(Bitmap.CompressFormat.JPEG, 92, baos)
-            val stream = java.io.ByteArrayInputStream(baos.toByteArray())
-            importImage(stream, "image/jpeg", EncryptedMedia.DEFAULT_ALBUM_ID)
-        }
-    }
-
     private fun calculateInSampleSize(options: BitmapFactory.Options, reqWidth: Int, reqHeight: Int): Int {
         val (height: Int, width: Int) = options.run { outHeight to outWidth }
         var inSampleSize = 1

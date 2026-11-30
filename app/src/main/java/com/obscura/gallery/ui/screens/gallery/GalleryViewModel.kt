@@ -129,20 +129,6 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun generateSampleMedia() {
-        viewModelScope.launch {
-            _isImporting.value = true
-            try {
-                repository.generateSampleMedia()
-                _importMessage.value = "Generated 3 encrypted sample photos in vault"
-            } catch (e: Exception) {
-                _importMessage.value = "Error generating sample media: ${e.message}"
-            } finally {
-                _isImporting.value = false
-            }
-        }
-    }
-
     fun deleteSelected() {
         viewModelScope.launch {
             val toDelete = _selectedMediaIds.value

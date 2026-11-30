@@ -18,7 +18,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import com.obscura.gallery.data.model.EncryptedMedia
 import com.obscura.gallery.data.repository.VaultRepository
-import com.obscura.gallery.ui.theme.SurfaceContainerLow
+import com.obscura.gallery.ui.theme.MidnightCard
 
 /**
  * Asynchronously decrypts and displays a thumbnail from the encrypted vault envelope.
@@ -52,7 +52,7 @@ fun EncryptedThumbnail(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(SurfaceContainerLow),
+                    .background(MidnightCard),
                 contentAlignment = Alignment.Center
             ) {
                 // Subtle dark placeholder while decrypting

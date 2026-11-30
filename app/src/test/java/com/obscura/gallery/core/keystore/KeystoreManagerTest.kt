@@ -1,0 +1,71 @@
+package com.obscura.gallery.core.keystore
+
+import android.security.keystore.KeyPermanentlyInvalidatedException
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Test
+import java.security.UnrecoverableKeyException
+
+class KeystoreManagerTest {
+
+    @Test
+    fun testVaultKeyLostExceptionEncapsulation() {
+        val originalEx = KeyPermanentlyInvalidatedException("Hardware key invalidated by OS")
+        val keyLost = KeystoreManager.VaultKeyLostException(cause = originalEx)
+
+        assertNotNull(keyLost.cause)
+        assertTrue(keyLost.cause is KeyPermanentlyInvalidatedException)
+        assertTrue(keyLost.message!!.contains("permanently invalidated"))
+    }
+
+    @Test
+    fun testUnrecoverableKeyExceptionMapping() {
+        val unrecoverable = UnrecoverableKeyException("Key not found or deleted")
+        val keyLost = KeystoreManager.VaultKeyLostException(
+            message = "Hardware key is unrecoverable (lock screen was likely modified)",
+            cause = unrecoverable
+        )
+
+        assertNotNull(keyLost.cause)
+        assertTrue(keyLost.cause is UnrecoverableKeyException)
+        assertTrue(keyLost.message!!.contains("unrecoverable"))
+    }
+
+    @Test
+    fun testWrappedKeystoreSecretDataClass() {
+        val iv = byteArrayOf(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12)
+        val ciphertext = byteArrayOf(42, 43, 44, 45, 46)
+
+        val secret1 = KeystoreManager.WrappedKeystoreSecret(iv, ciphertext)
+        val secret2 = KeystoreManager.WrappedKeystoreSecret(iv.copyOf(), ciphertext.copyOf())
+
+        assertEquals(secret1, secret2)
+        assertEquals(secret1.hashCode(), secret2.hashCode())
+        assertArrayEquals(iv, secret1.iv)
+        assertArrayEquals(ciphertext, secret1.ciphertext)
+    }
+
+    @Test
+    fun testDiagnosticResultToMarkdown() {
+        val result = KeystoreDiagnostic.DiagnosticResult(
+            deviceModel = "vivo I2217 (iQOO Neo 9 Pro)",
+            androidVersion = 34,
+            hasStrongBoxFeature = false,
+            strongBoxProbeSuccess = false,
+            resolvedSecurityLevel = KeystoreDiagnostic.SecurityLevel.TRUSTED_ENVIRONMENT,
+            biometricStatus = "BIOMETRIC_SUCCESS",
+            biometricStrongEnrolled = true,
+            details = "Fallback AES-256 key generated in Trusted Execution Environment (TEE)."
+        )
+
+        val markdown = result.toMarkdown()
+        assertTrue(markdown.contains("iQOO Neo 9 Pro"))
+        assertTrue(markdown.contains("TRUSTED_ENVIRONMENT"))
+        assertTrue(markdown.contains("BIOMETRIC_SUCCESS"))
+        assertTrue(markdown.contains("Fallback AES-256 key generated in Trusted Execution Environment"))
+    }
+}

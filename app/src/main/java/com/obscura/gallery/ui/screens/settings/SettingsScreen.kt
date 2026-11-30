@@ -19,6 +19,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Backup
+import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Pin
@@ -34,6 +35,9 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -43,6 +47,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -52,12 +57,15 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.obscura.gallery.BuildConfig
 import com.obscura.gallery.crypto.KeyDerivation
 import com.obscura.gallery.crypto.SecureMemory
 import com.obscura.gallery.data.model.VaultSession
 import com.obscura.gallery.data.repository.VaultPreferences
+import com.obscura.gallery.ui.components.DebugLogsDialog
 import com.obscura.gallery.ui.theme.DangerCoral
 import com.obscura.gallery.ui.theme.HairlineBorder
+import kotlinx.coroutines.launch
 import com.obscura.gallery.ui.theme.MidnightCanvas
 import com.obscura.gallery.ui.theme.MidnightCard
 import com.obscura.gallery.ui.theme.MidnightCardElevated
@@ -81,10 +89,15 @@ fun SettingsScreen(
     var decoyConfirmPinInput by remember { mutableStateOf("") }
     var decoyErrorMessage by remember { mutableStateOf<String?>(null) }
     var showBackupNotice by remember { mutableStateOf(false) }
+    var showDebugLogsDialog by remember { mutableStateOf(false) }
+
+    val snackbarHostState = remember { SnackbarHostState() }
+    val coroutineScope = rememberCoroutineScope()
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
         containerColor = MidnightCanvas,
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             Surface(
                 modifier = Modifier.fillMaxWidth(),
@@ -279,6 +292,47 @@ fun SettingsScreen(
                 }
             }
 
+            // Section: Developer & Debugging (Debug builds only)
+            if (BuildConfig.DEBUG) {
+                SettingsSectionHeader(title = "DEVELOPER & DIAGNOSTICS")
+
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MidnightCard,
+                    border = BorderStroke(1.dp, HairlineBorder),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable { showDebugLogsDialog = true }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.BugReport,
+                            contentDescription = null,
+                            tint = PearlBlue,
+                            modifier = Modifier.size(24.dp)
+                        )
+                        Spacer(modifier = Modifier.width(16.dp))
+                        Column {
+                            Text(
+                                text = "View & Download Debug Logs",
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = PearlWhite
+                            )
+                            Text(
+                                text = "Inspect live trace logs or download .txt file for troubleshooting.",
+                                fontSize = 12.sp,
+                                color = SlateMuted
+                            )
+                        }
+                    }
+                }
+            }
+
             // Section 5: Lock Action
             Surface(
                 shape = RoundedCornerShape(14.dp),
@@ -434,6 +488,17 @@ fun SettingsScreen(
                         colors = ButtonDefaults.buttonColors(containerColor = PearlBlue)
                     ) {
                         Text("Got it", color = MidnightCanvas, fontWeight = FontWeight.Bold)
+                    }
+                }
+            )
+        }
+
+        if (showDebugLogsDialog) {
+            DebugLogsDialog(
+                onDismiss = { showDebugLogsDialog = false },
+                onShowMessage = { msg ->
+                    coroutineScope.launch {
+                        snackbarHostState.showSnackbar(msg, duration = SnackbarDuration.Short)
                     }
                 }
             )

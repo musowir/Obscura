@@ -11,6 +11,7 @@ import com.obscura.gallery.data.model.EncryptedMedia
 import com.obscura.gallery.data.model.VaultSession
 import com.obscura.gallery.data.repository.VaultPreferences
 import com.obscura.gallery.data.repository.VaultRepository
+import com.obscura.gallery.util.DebugLogger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -105,6 +106,7 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun showPickerCancelledMessage() {
+        DebugLogger.d("GalleryVM", "showPickerCancelledMessage called")
         _importMessage.value = "Photo picker closed without selections"
     }
 
@@ -118,6 +120,8 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
             var importedCount = 0
             val errors = mutableListOf<String>()
 
+            DebugLogger.i("GalleryVM", "importUris started: received ${uris.size} URIs to import")
+
             // Keep exemption active throughout the entire import and encryption pipeline
             VaultSession.isPickerActive = true
 
@@ -126,30 +130,42 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
 
                 withContext(Dispatchers.IO) {
                     for ((index, uri) in uris.withIndex()) {
+                        DebugLogger.d("GalleryVM", "Processing URI #${index + 1}/$uris.size: $uri (scheme=${uri.scheme}, authority=${uri.authority})")
                         try {
                             val mimeType = try {
                                 contentResolver.getType(uri)
-                            } catch (_: Exception) {
+                            } catch (e: Exception) {
+                                DebugLogger.w("GalleryVM", "contentResolver.getType failed for $uri: ${e.message}")
                                 null
                             } ?: "image/jpeg"
+                            DebugLogger.d("GalleryVM", "Resolved MIME type for URI #${index + 1}: $mimeType")
 
                             // Robust input stream acquisition: try openInputStream, fallback to openFileDescriptor
+                            var streamMethod = "openInputStream"
                             val stream: InputStream? = try {
                                 contentResolver.openInputStream(uri)
-                            } catch (_: Exception) {
+                            } catch (e: Exception) {
+                                DebugLogger.w("GalleryVM", "openInputStream threw exception for $uri: ${e.javaClass.simpleName} - ${e.message}")
                                 null
                             } ?: try {
+                                streamMethod = "openFileDescriptor"
                                 contentResolver.openFileDescriptor(uri, "r")?.let { pfd ->
+                                    DebugLogger.d("GalleryVM", "openFileDescriptor succeeded for $uri, statSize=${pfd.statSize}")
                                     FileInputStream(pfd.fileDescriptor)
                                 }
-                            } catch (_: Exception) {
+                            } catch (e: Exception) {
+                                DebugLogger.w("GalleryVM", "openFileDescriptor also threw exception for $uri: ${e.javaClass.simpleName} - ${e.message}")
                                 null
                             }
 
                             if (stream == null) {
-                                errors.add("Could not open stream for photo #${index + 1}")
+                                val err = "Could not open stream for photo #${index + 1} ($uri)"
+                                DebugLogger.e("GalleryVM", err)
+                                errors.add(err)
                                 continue
                             }
+
+                            DebugLogger.d("GalleryVM", "Stream obtained via $streamMethod for URI #${index + 1}, passing to repository.importImage")
 
                             val result = stream.use { inStream ->
                                 repository.importImage(inStream, mimeType, albumId)
@@ -157,11 +173,16 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
 
                             if (result != null) {
                                 importedCount++
+                                DebugLogger.i("GalleryVM", "Imported photo #${index + 1} successfully: id=${result.id}, size=${result.sizeBytes}")
                             } else {
-                                errors.add("Encryption failed for photo #${index + 1}")
+                                val err = "Encryption failed for photo #${index + 1} (repository returned null)"
+                                DebugLogger.e("GalleryVM", err)
+                                errors.add(err)
                             }
                         } catch (t: Throwable) {
-                            errors.add("Photo #${index + 1}: ${t.javaClass.simpleName} ${t.message ?: ""}".trim())
+                            val err = "Photo #${index + 1}: ${t.javaClass.simpleName} ${t.message ?: ""}".trim()
+                            DebugLogger.e("GalleryVM", "Error importing photo #${index + 1}: $uri", t)
+                            errors.add(err)
                         }
                     }
                 }
@@ -169,6 +190,7 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
                 _isImporting.value = false
                 VaultSession.isPickerActive = false
                 VaultSession.updateInteraction()
+                DebugLogger.i("GalleryVM", "importUris finished: total imported=$importedCount, total failed=${errors.size}")
             }
 
             if (importedCount > 0) {

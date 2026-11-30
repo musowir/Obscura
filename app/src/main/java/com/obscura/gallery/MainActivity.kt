@@ -42,6 +42,7 @@ import com.obscura.gallery.crypto.BiometricKeyManager
 import com.obscura.gallery.core.session.VaultSessionManager
 import com.obscura.gallery.core.upgrade.LegacyInstallDetector
 import com.obscura.gallery.data.model.VaultSession
+import com.obscura.gallery.util.DebugLogger
 import com.obscura.gallery.ui.navigation.Screen
 import com.obscura.gallery.ui.screens.albums.AlbumDetailScreen
 import com.obscura.gallery.ui.screens.albums.AlbumsScreen
@@ -262,14 +263,17 @@ class MainActivity : FragmentActivity() {
 
     override fun onPause() {
         super.onPause()
+        DebugLogger.d("MainActivity", "onPause: setting privacy mask true")
         VaultSessionManager.setPrivacyMask(true)
     }
 
     override fun onResume() {
         super.onResume()
+        DebugLogger.d("MainActivity", "onResume: privacy mask false, isUnlocked=${VaultSession.isUnlocked.value}, isPickerActive=${VaultSession.isPickerActive}")
         VaultSessionManager.setPrivacyMask(false)
         val app = application as ObscuraApp
         if (VaultSession.isUnlocked.value && VaultSession.shouldAutoLock(app.preferences.autoLockTimeoutSeconds)) {
+            DebugLogger.w("MainActivity", "onResume: Auto-lock triggered! Locking vault.")
             VaultSession.lock()
         } else {
             VaultSession.updateInteraction()
@@ -278,6 +282,7 @@ class MainActivity : FragmentActivity() {
 
     override fun onStop() {
         super.onStop()
+        DebugLogger.d("MainActivity", "onStop: isPickerActive=${VaultSession.isPickerActive}, hasActiveExemption=${VaultSessionManager.hasActiveExemption()}")
         VaultSessionManager.onActivityStopped(this)
     }
 
@@ -308,12 +313,14 @@ class MainActivity : FragmentActivity() {
         }
 
         val executor: Executor = ContextCompat.getMainExecutor(this)
+        DebugLogger.d("MainActivity", "launchBiometricPrompt called: prompting user")
         val prompt = BiometricPrompt(
             this,
             executor,
             object : BiometricPrompt.AuthenticationCallback() {
                 override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
                     super.onAuthenticationSucceeded(result)
+                    DebugLogger.i("MainActivity", "Biometric authentication succeeded, unwrapping master key")
                     try {
                         val realMasterKey = BiometricKeyManager.unwrapMasterKey(wrappedKey, bioIv)
                         if (realMasterKey != null) {
@@ -321,21 +328,26 @@ class MainActivity : FragmentActivity() {
                             lifecycleScope.launch {
                                 repository.loadCatalog(isDecoy = false)
                             }
+                            DebugLogger.i("MainActivity", "Biometric unlock success: vault unlocked")
                         } else {
+                            DebugLogger.e("MainActivity", "unwrapMasterKey returned null (KeyPermanentlyInvalidated?)")
                             onKeyLost()
                         }
                     } catch (e: Exception) {
+                        DebugLogger.e("MainActivity", "Exception during biometric unwrap", e)
                         onKeyLost()
                     }
                 }
 
                 override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
                     super.onAuthenticationError(errorCode, errString)
+                    DebugLogger.w("MainActivity", "Biometric authentication error: code=$errorCode, msg=$errString")
                     onCancelled()
                 }
 
                 override fun onAuthenticationFailed() {
                     super.onAuthenticationFailed()
+                    DebugLogger.w("MainActivity", "Biometric authentication failed (fingerprint rejected)")
                     onCancelled()
                 }
             }

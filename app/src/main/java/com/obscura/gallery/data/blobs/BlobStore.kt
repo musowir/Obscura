@@ -1,6 +1,7 @@
 package com.obscura.gallery.data.blobs
 
 import com.obscura.gallery.core.crypto.StreamingContainerV2
+import com.obscura.gallery.util.DebugLogger
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -67,6 +68,7 @@ class BlobStore(
         shardDir.mkdirs()
 
         val tempFile = File(shardDir, ".$blobId.tmp")
+        DebugLogger.d("BlobStore", "writeBlob start: blobId=$blobId, shardDir=${shardDir.name}, destFile=${destFile.name}")
 
         try {
             FileOutputStream(tempFile).use { rawOut ->
@@ -92,16 +94,20 @@ class BlobStore(
                     try {
                         rawOut.fd.sync()
                     } catch (_: Exception) {}
+                    DebugLogger.d("BlobStore", "Wrote $totalRead plaintext bytes (padded remainder=$remainder) to tempFile ${tempFile.name}")
                 }
             }
 
             if (!tempFile.renameTo(destFile)) {
+                DebugLogger.d("BlobStore", "renameTo failed, performing copyTo fallback")
                 tempFile.copyTo(destFile, overwrite = true)
                 tempFile.delete()
             }
 
+            DebugLogger.d("BlobStore", "writeBlob completed: destFile=${destFile.name}, exists=${destFile.exists()}, length=${destFile.length()}")
             return destFile
         } catch (e: Exception) {
+            DebugLogger.e("BlobStore", "writeBlob failed for blobId=$blobId", e)
             // Interrupted or failed write: clean up partial temp file
             if (tempFile.exists()) {
                 tempFile.delete()

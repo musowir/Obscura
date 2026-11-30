@@ -13,6 +13,7 @@ import com.obscura.gallery.data.blobs.BlobStore
 import com.obscura.gallery.data.model.Album
 import com.obscura.gallery.data.model.EncryptedMedia
 import com.obscura.gallery.data.model.VaultSession
+import com.obscura.gallery.util.DebugLogger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -90,18 +91,31 @@ class VaultRepository(private val context: Context) {
         albumId: String = EncryptedMedia.DEFAULT_ALBUM_ID
     ): EncryptedMedia? = withContext(Dispatchers.IO) {
         val isDecoy = VaultSession.isDecoyMode.value
+        DebugLogger.d("VaultRepo", "importImage called: mime=$originalMimeType, album=$albumId, isDecoy=$isDecoy")
 
         val mediaId = UUID.randomUUID().toString()
         val blobId = UUID.randomUUID().toString().replace("-", "")
 
         // Read bytes in memory for initial thumbnail & dimensions
-        val rawImageBytes = inputStream.readBytes()
-        if (rawImageBytes.isEmpty()) return@withContext null
+        val rawImageBytes = try {
+            val bytes = inputStream.readBytes()
+            DebugLogger.d("VaultRepo", "Read ${bytes.size} raw bytes from stream for mediaId=$mediaId")
+            bytes
+        } catch (t: Throwable) {
+            DebugLogger.e("VaultRepo", "Error reading bytes from inputStream for mediaId=$mediaId", t)
+            throw t
+        }
+
+        if (rawImageBytes.isEmpty()) {
+            DebugLogger.w("VaultRepo", "rawImageBytes is 0 bytes! Cannot import empty stream.")
+            return@withContext null
+        }
 
         val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(rawImageBytes, 0, rawImageBytes.size, options)
         val width = options.outWidth
         val height = options.outHeight
+        DebugLogger.d("VaultRepo", "Decoded image bounds: ${width}x${height}, outMimeType=${options.outMimeType}")
 
         // Generate scaled thumbnail
         val thumbOptions = BitmapFactory.Options().apply {
@@ -109,6 +123,7 @@ class VaultRepository(private val context: Context) {
         }
         var thumbBitmap = BitmapFactory.decodeByteArray(rawImageBytes, 0, rawImageBytes.size, thumbOptions)
         if (thumbBitmap == null) {
+            DebugLogger.w("VaultRepo", "BitmapFactory failed to decode thumbnail, creating fallback 360x360 placeholder")
             thumbBitmap = Bitmap.createBitmap(360, 360, Bitmap.Config.ARGB_8888).apply {
                 val canvas = android.graphics.Canvas(this)
                 val paint = android.graphics.Paint().apply {
@@ -116,12 +131,16 @@ class VaultRepository(private val context: Context) {
                 }
                 canvas.drawRect(0f, 0f, 360f, 360f, paint)
             }
+        } else {
+            DebugLogger.d("VaultRepo", "Thumbnail generated: ${thumbBitmap.width}x${thumbBitmap.height}")
         }
         thumbnailCache.put(mediaId, thumbBitmap)
 
         // Derive deterministic per-file key from session's blobWrapKey and mediaId
         val material = VaultSessionManager.keyMaterial
         val isDeterministic = material != null && material.isAlive
+        DebugLogger.d("VaultRepo", "Key material status: material!=null=${material != null}, isAlive=${material?.isAlive}, isDeterministic=$isDeterministic")
+
         val fileKey = if (isDeterministic) {
             material!!.withBlobWrapKey { wrapKey ->
                 KeyHierarchy.deriveFileKey(wrapKey, mediaId)
@@ -132,18 +151,22 @@ class VaultRepository(private val context: Context) {
 
         // Encrypt with StreamingContainerV2 into BlobStore with atomic rename
         val byteIn = ByteArrayInputStream(rawImageBytes)
-        try {
+        val writtenFile = try {
             blobStore.writeBlob(
                 blobId = blobId,
                 sourceStream = byteIn,
                 fileKey = fileKey,
                 mediaId = mediaId
             )
+        } catch (t: Throwable) {
+            DebugLogger.e("VaultRepo", "blobStore.writeBlob failed for blobId=$blobId", t)
+            throw t
         } finally {
             if (isDeterministic) {
                 java.util.Arrays.fill(fileKey, 0.toByte())
             }
         }
+        DebugLogger.d("VaultRepo", "Blob encrypted & written to: ${writtenFile.absolutePath}, sizeOnDisk=${writtenFile.length()}")
         SecureMemory.wipe(rawImageBytes)
 
         val item = EncryptedMedia(
@@ -161,6 +184,7 @@ class VaultRepository(private val context: Context) {
 
         _mediaList.value = listOf(item) + _mediaList.value
         refreshAlbumCounts()
+        DebugLogger.i("VaultRepo", "Successfully imported media item id=${item.id}, new _mediaList size=${_mediaList.value.size}")
         item
     }
 

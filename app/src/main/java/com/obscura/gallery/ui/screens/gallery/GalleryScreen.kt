@@ -33,7 +33,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DriveFileMove
 import androidx.compose.material.icons.filled.Favorite
@@ -59,6 +61,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -69,8 +72,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.obscura.gallery.BuildConfig
 import com.obscura.gallery.data.model.EncryptedMedia
 import com.obscura.gallery.data.model.VaultSession
+import com.obscura.gallery.ui.components.DebugLogsDialog
 import com.obscura.gallery.ui.components.EncryptedThumbnail
 import com.obscura.gallery.ui.theme.DangerCoral
 import com.obscura.gallery.ui.theme.HairlineBorder
@@ -82,6 +87,8 @@ import com.obscura.gallery.ui.theme.PearlBlue
 import com.obscura.gallery.ui.theme.PearlWhite
 import com.obscura.gallery.ui.theme.SlateDark
 import com.obscura.gallery.ui.theme.SlateMuted
+import com.obscura.gallery.util.DebugLogger
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -98,6 +105,8 @@ fun GalleryScreen(
     val importMessage by viewModel.importMessage.collectAsState()
 
     val snackbarHostState = remember { SnackbarHostState() }
+    val coroutineScope = rememberCoroutineScope()
+    var showDebugLogsDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(importMessage) {
         importMessage?.let {
@@ -112,10 +121,13 @@ fun GalleryScreen(
     val pickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 100)
     ) { uris ->
-        if (!uris.isNullOrEmpty()) {
+        DebugLogger.i("GalleryScreen", "pickerLauncher callback: received ${uris.size} URIs")
+        uris.forEachIndexed { i, u -> DebugLogger.d("GalleryScreen", "picker uri[$i]=$u") }
+        if (uris.isNotEmpty()) {
             viewModel.importUris(context, uris)
         } else {
             VaultSession.isPickerActive = false
+            DebugLogger.w("GalleryScreen", "pickerLauncher returned empty list or was cancelled")
             viewModel.showPickerCancelledMessage()
         }
     }
@@ -124,15 +136,19 @@ fun GalleryScreen(
     val docPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetMultipleContents()
     ) { uris ->
-        if (!uris.isNullOrEmpty()) {
+        DebugLogger.i("GalleryScreen", "docPickerLauncher callback: received ${uris.size} URIs")
+        uris.forEachIndexed { i, u -> DebugLogger.d("GalleryScreen", "docPicker uri[$i]=$u") }
+        if (uris.isNotEmpty()) {
             viewModel.importUris(context, uris)
         } else {
             VaultSession.isPickerActive = false
+            DebugLogger.w("GalleryScreen", "docPickerLauncher returned empty list or was cancelled")
             viewModel.showPickerCancelledMessage()
         }
     }
 
     fun launchPicker() {
+        DebugLogger.i("GalleryScreen", "launchPicker called: opening PickVisualMedia(ImageOnly)")
         VaultSession.isPickerActive = true
         pickerLauncher.launch(
             PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
@@ -140,6 +156,7 @@ fun GalleryScreen(
     }
 
     fun launchDocPicker() {
+        DebugLogger.i("GalleryScreen", "launchDocPicker called: opening GetMultipleContents(image/*)")
         VaultSession.isPickerActive = true
         docPickerLauncher.launch("image/*")
     }
@@ -190,6 +207,16 @@ fun GalleryScreen(
                                 Text("Done", color = PearlWhite, fontWeight = FontWeight.SemiBold)
                             }
                         } else {
+                            if (BuildConfig.DEBUG) {
+                                IconButton(onClick = { showDebugLogsDialog = true }) {
+                                    Icon(
+                                        imageVector = Icons.Default.BugReport,
+                                        contentDescription = "Debug Logs",
+                                        tint = PearlBlue
+                                    )
+                                }
+                            }
+
                             // Add Photos
                             IconButton(onClick = { launchPicker() }) {
                                 Icon(
@@ -221,6 +248,44 @@ fun GalleryScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
+            // Visible notification / status / error banner
+            if (importMessage != null) {
+                Surface(
+                    color = MidnightCard,
+                    shape = RoundedCornerShape(8.dp),
+                    border = BorderStroke(1.dp, HairlineBorder),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 6.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = importMessage ?: "",
+                            fontSize = 13.sp,
+                            color = PearlWhite,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (BuildConfig.DEBUG) {
+                                TextButton(onClick = { showDebugLogsDialog = true }) {
+                                    Text("Logs", color = PearlBlue, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                            IconButton(
+                                onClick = { viewModel.clearImportMessage() },
+                                modifier = Modifier.size(28.dp)
+                            ) {
+                                Icon(Icons.Default.Close, contentDescription = "Dismiss", tint = SlateMuted, modifier = Modifier.size(16.dp))
+                            }
+                        }
+                    }
+                }
+            }
+
             // Importing indicator
             if (isImporting) {
                 Surface(
@@ -382,5 +447,16 @@ fun GalleryScreen(
                 }
             }
         }
+    }
+
+    if (showDebugLogsDialog) {
+        DebugLogsDialog(
+            onDismiss = { showDebugLogsDialog = false },
+            onShowMessage = { msg ->
+                coroutineScope.launch {
+                    snackbarHostState.showSnackbar(msg, duration = SnackbarDuration.Short)
+                }
+            }
+        )
     }
 }

@@ -40,6 +40,7 @@ import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.launch
 import com.obscura.gallery.crypto.BiometricKeyManager
 import com.obscura.gallery.core.session.VaultSessionManager
+import com.obscura.gallery.core.upgrade.LegacyInstallDetector
 import com.obscura.gallery.data.model.VaultSession
 import com.obscura.gallery.ui.navigation.Screen
 import com.obscura.gallery.ui.screens.albums.AlbumDetailScreen
@@ -47,6 +48,7 @@ import com.obscura.gallery.ui.screens.albums.AlbumsScreen
 import com.obscura.gallery.ui.screens.gallery.GalleryScreen
 import com.obscura.gallery.ui.screens.gallery.GalleryViewModel
 import com.obscura.gallery.ui.screens.lock.LockScreen
+import com.obscura.gallery.ui.screens.upgrade.LegacyUpgradePrompt
 import com.obscura.gallery.ui.screens.search.SearchScreen
 import com.obscura.gallery.ui.screens.settings.SettingsScreen
 import com.obscura.gallery.ui.screens.viewer.MediaViewerScreen
@@ -85,8 +87,18 @@ class MainActivity : FragmentActivity() {
                 val isUnlocked by VaultSession.isUnlocked.collectAsState()
                 val isPrivacyMaskActive by VaultSessionManager.isPrivacyMaskActive.collectAsState()
                 var currentScreen by remember { mutableStateOf<Screen>(Screen.Gallery) }
+                var hasLegacyInstall by remember {
+                    mutableStateOf(LegacyInstallDetector.isLegacyV1Detected(this@MainActivity))
+                }
 
-                if (isPrivacyMaskActive) {
+                if (hasLegacyInstall) {
+                    LegacyUpgradePrompt(
+                        onEraseConfirmed = {
+                            LegacyInstallDetector.eraseLegacyV1Data(this@MainActivity)
+                            hasLegacyInstall = false
+                        }
+                    )
+                } else if (isPrivacyMaskActive) {
                     // Blank neutral privacy mask (no logo, no previews) for recent-apps switcher
                     Box(
                         modifier = Modifier

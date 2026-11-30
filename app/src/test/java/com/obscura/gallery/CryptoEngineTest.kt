@@ -2,7 +2,6 @@ package com.obscura.gallery
 
 import com.obscura.gallery.crypto.CryptoEngine
 import com.obscura.gallery.crypto.KeyDerivation
-import com.obscura.gallery.crypto.VaultContainerFormat
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -80,27 +79,5 @@ class CryptoEngineTest {
         val unwrapped = CryptoEngine.unwrapKey(wrapped, masterKey, iv)
 
         assertArrayEquals(dek.encoded, unwrapped.encoded)
-    }
-
-    @Test
-    fun testVaultContainerBlobLifecycle() {
-        val masterKey = CryptoEngine.generateDataKey()
-        val dummyThumb = byteArrayOf(0x01, 0x02, 0x03, 0x04)
-        val dummyMeta = """{"title":"Private Document","width":1920,"height":1080}"""
-        val dummyImage = ByteArray(1024) { (it % 256).toByte() }
-
-        val blob = VaultContainerFormat.buildEncryptedBlob(
-            masterKey = masterKey,
-            thumbnailBytes = dummyThumb,
-            metadataJson = dummyMeta,
-            fullImageBytes = dummyImage
-        )
-
-        assertTrue(blob.size > dummyImage.size)
-
-        val opened = VaultContainerFormat.openEncryptedBlob(masterKey, blob)
-        assertArrayEquals(dummyThumb, opened.thumbnailBytes)
-        assertEquals(dummyMeta, opened.metadataJson)
-        assertArrayEquals(dummyImage, opened.fullImageBytes)
     }
 }

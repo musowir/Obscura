@@ -77,7 +77,7 @@ object KeystoreDiagnostic {
         }
 
         var strongBoxSuccess = false
-        val resolvedLevel: SecurityLevel
+        var resolvedLevel = SecurityLevel.UNKNOWN
         val detailBuilder = StringBuilder()
 
         val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }

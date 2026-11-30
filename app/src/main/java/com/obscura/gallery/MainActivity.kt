@@ -5,6 +5,8 @@ import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
@@ -66,6 +68,48 @@ class MainActivity : FragmentActivity() {
 
     private val galleryViewModel: GalleryViewModel by viewModels()
 
+    private val pickMediaLauncher = registerForActivityResult(
+        ActivityResultContracts.PickMultipleVisualMedia(maxItems = 100)
+    ) { uris ->
+        DebugLogger.i("MainActivity", "pickMediaLauncher callback: received ${uris.size} URIs")
+        uris.forEachIndexed { i, u -> DebugLogger.d("MainActivity", "picker uri[$i]=$u") }
+        if (uris.isNotEmpty()) {
+            galleryViewModel.importUris(this, uris)
+        } else {
+            VaultSession.isPickerActive = false
+            DebugLogger.w("MainActivity", "pickMediaLauncher returned empty list or was cancelled")
+            galleryViewModel.showPickerCancelledMessage()
+        }
+    }
+
+    private val pickDocLauncher = registerForActivityResult(
+        ActivityResultContracts.GetMultipleContents()
+    ) { uris ->
+        DebugLogger.i("MainActivity", "pickDocLauncher callback: received ${uris.size} URIs")
+        uris.forEachIndexed { i, u -> DebugLogger.d("MainActivity", "docPicker uri[$i]=$u") }
+        if (uris.isNotEmpty()) {
+            galleryViewModel.importUris(this, uris)
+        } else {
+            VaultSession.isPickerActive = false
+            DebugLogger.w("MainActivity", "pickDocLauncher returned empty list or was cancelled")
+            galleryViewModel.showPickerCancelledMessage()
+        }
+    }
+
+    private fun launchPhotoPicker() {
+        DebugLogger.i("MainActivity", "launchPhotoPicker called: opening PickVisualMedia(ImageOnly)")
+        VaultSession.isPickerActive = true
+        pickMediaLauncher.launch(
+            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+        )
+    }
+
+    private fun launchDocumentPicker() {
+        DebugLogger.i("MainActivity", "launchDocumentPicker called: opening GetMultipleContents(image/*)")
+        VaultSession.isPickerActive = true
+        pickDocLauncher.launch("image/*")
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
@@ -92,36 +136,30 @@ class MainActivity : FragmentActivity() {
                     mutableStateOf(LegacyInstallDetector.isLegacyV1Detected(this@MainActivity))
                 }
 
-                if (hasLegacyInstall) {
-                    LegacyUpgradePrompt(
-                        onEraseConfirmed = {
-                            LegacyInstallDetector.eraseLegacyV1Data(this@MainActivity)
-                            hasLegacyInstall = false
-                        }
-                    )
-                } else if (isPrivacyMaskActive) {
-                    // Blank neutral privacy mask (no logo, no previews) for recent-apps switcher
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(MidnightCanvas)
-                    )
-                } else if (!isUnlocked) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(MidnightCanvas)
-                    ) {
-                        LockScreen(
-                            preferences = preferences,
-                            repository = repository,
-                            onUnlocked = { currentScreen = Screen.Gallery },
-                            onBiometricRequest = { onCancelled, onKeyLost ->
-                                launchBiometricPrompt(onCancelled, onKeyLost)
+                Box(modifier = Modifier.fillMaxSize()) {
+                    if (hasLegacyInstall) {
+                        LegacyUpgradePrompt(
+                            onEraseConfirmed = {
+                                LegacyInstallDetector.eraseLegacyV1Data(this@MainActivity)
+                                hasLegacyInstall = false
                             }
                         )
-                    }
-                } else {
+                    } else if (!isUnlocked) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(MidnightCanvas)
+                        ) {
+                            LockScreen(
+                                preferences = preferences,
+                                repository = repository,
+                                onUnlocked = { currentScreen = Screen.Gallery },
+                                onBiometricRequest = { onCancelled, onKeyLost ->
+                                    launchBiometricPrompt(onCancelled, onKeyLost)
+                                }
+                            )
+                        }
+                    } else {
                     val showBottomNav = currentScreen !is Screen.Viewer
 
                     Scaffold(
@@ -203,7 +241,9 @@ class MainActivity : FragmentActivity() {
                                         GalleryScreen(
                                             viewModel = galleryViewModel,
                                             onPhotoClick = { media -> currentScreen = Screen.Viewer(media) },
-                                            onLockRequested = { currentScreen = Screen.Gallery }
+                                            onLockRequested = { currentScreen = Screen.Gallery },
+                                            onLaunchPicker = { launchPhotoPicker() },
+                                            onLaunchDocPicker = { launchDocumentPicker() }
                                         )
                                     }
                                     is Screen.Albums -> {
@@ -249,12 +289,25 @@ class MainActivity : FragmentActivity() {
                                         GalleryScreen(
                                             viewModel = galleryViewModel,
                                             onPhotoClick = { media -> currentScreen = Screen.Viewer(media) },
-                                            onLockRequested = { currentScreen = Screen.Gallery }
+                                            onLockRequested = { currentScreen = Screen.Gallery },
+                                            onLaunchPicker = { launchPhotoPicker() },
+                                            onLaunchDocPicker = { launchDocumentPicker() }
                                         )
                                     }
                                 }
                             }
                         }
+                    }
+                }
+
+                    // Blank neutral privacy mask (no logo, no previews) for recent-apps switcher
+                    // Drawn as an overlay on top so content underneath is preserved and never torn down
+                    if (isPrivacyMaskActive && !VaultSession.isPickerActive) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(MidnightCanvas)
+                        )
                     }
                 }
             }

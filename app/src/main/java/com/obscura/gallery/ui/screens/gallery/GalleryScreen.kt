@@ -1,8 +1,5 @@
 package com.obscura.gallery.ui.screens.gallery
 
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -39,11 +36,14 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DriveFileMove
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -96,6 +96,8 @@ fun GalleryScreen(
     viewModel: GalleryViewModel,
     onPhotoClick: (EncryptedMedia) -> Unit,
     onLockRequested: () -> Unit,
+    onLaunchPicker: () -> Unit = {},
+    onLaunchDocPicker: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val mediaList by viewModel.filteredMedia.collectAsState()
@@ -107,58 +109,13 @@ fun GalleryScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
     var showDebugLogsDialog by remember { mutableStateOf(false) }
+    var showAddMenu by remember { mutableStateOf(false) }
 
     LaunchedEffect(importMessage) {
         importMessage?.let {
             snackbarHostState.showSnackbar(it, duration = SnackbarDuration.Short)
             viewModel.clearImportMessage()
         }
-    }
-
-    val context = LocalContext.current
-
-    // Native Android Photo Picker (supports up to 100 images)
-    val pickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 100)
-    ) { uris ->
-        DebugLogger.i("GalleryScreen", "pickerLauncher callback: received ${uris.size} URIs")
-        uris.forEachIndexed { i, u -> DebugLogger.d("GalleryScreen", "picker uri[$i]=$u") }
-        if (uris.isNotEmpty()) {
-            viewModel.importUris(context, uris)
-        } else {
-            VaultSession.isPickerActive = false
-            DebugLogger.w("GalleryScreen", "pickerLauncher returned empty list or was cancelled")
-            viewModel.showPickerCancelledMessage()
-        }
-    }
-
-    // Document/File picker fallback (for devices with non-standard OEM photo pickers)
-    val docPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.GetMultipleContents()
-    ) { uris ->
-        DebugLogger.i("GalleryScreen", "docPickerLauncher callback: received ${uris.size} URIs")
-        uris.forEachIndexed { i, u -> DebugLogger.d("GalleryScreen", "docPicker uri[$i]=$u") }
-        if (uris.isNotEmpty()) {
-            viewModel.importUris(context, uris)
-        } else {
-            VaultSession.isPickerActive = false
-            DebugLogger.w("GalleryScreen", "docPickerLauncher returned empty list or was cancelled")
-            viewModel.showPickerCancelledMessage()
-        }
-    }
-
-    fun launchPicker() {
-        DebugLogger.i("GalleryScreen", "launchPicker called: opening PickVisualMedia(ImageOnly)")
-        VaultSession.isPickerActive = true
-        pickerLauncher.launch(
-            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-        )
-    }
-
-    fun launchDocPicker() {
-        DebugLogger.i("GalleryScreen", "launchDocPicker called: opening GetMultipleContents(image/*)")
-        VaultSession.isPickerActive = true
-        docPickerLauncher.launch("image/*")
     }
 
     Scaffold(
@@ -218,12 +175,36 @@ fun GalleryScreen(
                             }
 
                             // Add Photos
-                            IconButton(onClick = { launchPicker() }) {
-                                Icon(
-                                    imageVector = Icons.Default.Add,
-                                    contentDescription = "Add Photos",
-                                    tint = PearlWhite
-                                )
+                            Box {
+                                IconButton(onClick = { showAddMenu = true }) {
+                                    Icon(
+                                        imageVector = Icons.Default.Add,
+                                        contentDescription = "Add Photos",
+                                        tint = PearlWhite
+                                    )
+                                }
+                                DropdownMenu(
+                                    expanded = showAddMenu,
+                                    onDismissRequest = { showAddMenu = false },
+                                    modifier = Modifier.background(MidnightSurface)
+                                ) {
+                                    DropdownMenuItem(
+                                        text = { Text("Photo Gallery", color = PearlWhite) },
+                                        leadingIcon = { Icon(Icons.Default.PhotoLibrary, contentDescription = null, tint = PearlBlue) },
+                                        onClick = {
+                                            showAddMenu = false
+                                            onLaunchPicker()
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Choose from files", color = PearlWhite) },
+                                        leadingIcon = { Icon(Icons.Default.Folder, contentDescription = null, tint = PearlBlue) },
+                                        onClick = {
+                                            showAddMenu = false
+                                            onLaunchDocPicker()
+                                        }
+                                    )
+                                }
                             }
 
                             // Lock Vault
@@ -348,7 +329,7 @@ fun GalleryScreen(
                         Spacer(modifier = Modifier.height(28.dp))
 
                         Button(
-                            onClick = { launchPicker() },
+                            onClick = { onLaunchPicker() },
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = MaterialTheme.colorScheme.primary,
                                 contentColor = MidnightCanvas
@@ -368,7 +349,7 @@ fun GalleryScreen(
                         Spacer(modifier = Modifier.height(12.dp))
 
                         OutlinedButton(
-                            onClick = { launchDocPicker() },
+                            onClick = { onLaunchDocPicker() },
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier
                                 .fillMaxWidth()

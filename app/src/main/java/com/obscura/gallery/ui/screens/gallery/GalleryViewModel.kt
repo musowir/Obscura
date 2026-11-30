@@ -130,7 +130,7 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
 
                 withContext(Dispatchers.IO) {
                     for ((index, uri) in uris.withIndex()) {
-                        DebugLogger.d("GalleryVM", "Processing URI #${index + 1}/$uris.size: $uri (scheme=${uri.scheme}, authority=${uri.authority})")
+                        DebugLogger.d("GalleryVM", "Processing URI #${index + 1}/${uris.size}: $uri (scheme=${uri.scheme}, authority=${uri.authority})")
                         try {
                             val mimeType = try {
                                 contentResolver.getType(uri)

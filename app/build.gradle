@@ -81,6 +81,7 @@ dependencies {
     implementation libs.material
     implementation libs.biometric
     implementation libs.bouncycastle.prov
+    implementation libs.tink
     implementation libs.kotlinx.coroutines.android
 
     testImplementation libs.junit

@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
@@ -18,17 +17,15 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -41,21 +38,20 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.obscura.gallery.data.model.EncryptedMedia
 import com.obscura.gallery.data.repository.VaultRepository
 import com.obscura.gallery.ui.components.EncryptedThumbnail
-import com.obscura.gallery.ui.theme.HairlineBorder
-import com.obscura.gallery.ui.theme.MidnightCanvas
-import com.obscura.gallery.ui.theme.MidnightCard
-import com.obscura.gallery.ui.theme.PearlBlue
-import com.obscura.gallery.ui.theme.PearlWhite
-import com.obscura.gallery.ui.theme.SlateMuted
+import com.obscura.gallery.ui.designsystem.ControlShape
+import com.obscura.gallery.ui.designsystem.PhotoTileShape
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 enum class SearchFilter(val label: String) {
     ALL("All"),
+    PHOTOS("Photos"),
+    VIDEOS("Videos"),
     FAVORITES("Favorites"),
     JPEG("JPEG"),
     PNG("PNG")
@@ -64,17 +60,20 @@ enum class SearchFilter(val label: String) {
 @Composable
 fun SearchScreen(
     repository: VaultRepository,
-    onPhotoClick: (EncryptedMedia) -> Unit,
+    onPhotoClick: (EncryptedMedia, List<EncryptedMedia>) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val mediaList by repository.mediaList.collectAsState()
     var searchQuery by remember { mutableStateOf("") }
     var selectedFilter by remember { mutableStateOf(SearchFilter.ALL) }
+    val monthFormat = remember { SimpleDateFormat("MMMM yyyy", Locale.getDefault()) }
 
     val filteredList = remember(mediaList, searchQuery, selectedFilter) {
         mediaList.filter { media ->
             val matchesFilter = when (selectedFilter) {
                 SearchFilter.ALL -> true
+                SearchFilter.PHOTOS -> !media.isVideo
+                SearchFilter.VIDEOS -> media.isVideo
                 SearchFilter.FAVORITES -> media.isFavorite
                 SearchFilter.JPEG -> media.mimeType.contains("jpeg", ignoreCase = true) || media.mimeType.contains("jpg", ignoreCase = true)
                 SearchFilter.PNG -> media.mimeType.contains("png", ignoreCase = true)
@@ -83,9 +82,12 @@ fun SearchScreen(
             val matchesQuery = if (searchQuery.isBlank()) {
                 true
             } else {
-                media.cipherMode.contains(searchQuery, ignoreCase = true) ||
+                val monthStr = monthFormat.format(Date(media.dateAdded))
+                val kind = if (media.isVideo) "video" else "photo"
                 media.mimeType.contains(searchQuery, ignoreCase = true) ||
-                "${media.width}x${media.height}".contains(searchQuery, ignoreCase = true)
+                    kind.contains(searchQuery, ignoreCase = true) ||
+                    monthStr.contains(searchQuery, ignoreCase = true) ||
+                    "${media.width}x${media.height}".contains(searchQuery, ignoreCase = true)
             }
 
             matchesFilter && matchesQuery
@@ -94,11 +96,11 @@ fun SearchScreen(
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
-        containerColor = MidnightCanvas,
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             Surface(
                 modifier = Modifier.fillMaxWidth(),
-                color = MidnightCanvas
+                color = MaterialTheme.colorScheme.background
             ) {
                 Column(
                     modifier = Modifier
@@ -106,43 +108,33 @@ fun SearchScreen(
                         .padding(horizontal = 20.dp, vertical = 14.dp)
                 ) {
                     Text(
-                        text = "Search & Filter",
-                        fontSize = 24.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = PearlWhite,
-                        letterSpacing = (-0.5).sp
+                        text = "Search",
+                        style = MaterialTheme.typography.headlineMedium,
+                        color = MaterialTheme.colorScheme.onBackground
                     )
 
-                    Spacer(modifier = Modifier.height(14.dp))
+                    Spacer(modifier = Modifier.height(12.dp))
 
                     OutlinedTextField(
                         value = searchQuery,
                         onValueChange = { searchQuery = it },
-                        placeholder = { Text("Filter by format, resolution...", color = SlateMuted, fontSize = 14.sp) },
+                        placeholder = { Text("Month, format, resolution, video...") },
                         leadingIcon = {
-                            Icon(Icons.Default.Search, contentDescription = null, tint = SlateMuted)
+                            Icon(Icons.Default.Search, contentDescription = null)
                         },
                         trailingIcon = {
                             if (searchQuery.isNotEmpty()) {
                                 IconButton(onClick = { searchQuery = "" }) {
-                                    Icon(Icons.Default.Clear, contentDescription = "Clear", tint = SlateMuted)
+                                    Icon(Icons.Default.Clear, contentDescription = "Clear")
                                 }
                             }
                         },
                         singleLine = true,
-                        shape = RoundedCornerShape(12.dp),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedContainerColor = MidnightCard,
-                            unfocusedContainerColor = MidnightCard,
-                            focusedBorderColor = PearlBlue,
-                            unfocusedBorderColor = HairlineBorder,
-                            focusedTextColor = PearlWhite,
-                            unfocusedTextColor = PearlWhite
-                        ),
+                        shape = ControlShape,
                         modifier = Modifier.fillMaxWidth()
                     )
 
-                    Spacer(modifier = Modifier.height(12.dp))
+                    Spacer(modifier = Modifier.height(10.dp))
 
                     LazyRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -151,25 +143,7 @@ fun SearchScreen(
                             FilterChip(
                                 selected = selectedFilter == filter,
                                 onClick = { selectedFilter = filter },
-                                label = {
-                                    Text(
-                                        text = filter.label,
-                                        fontSize = 13.sp,
-                                        fontWeight = if (selectedFilter == filter) FontWeight.SemiBold else FontWeight.Normal
-                                    )
-                                },
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = PearlBlue,
-                                    selectedLabelColor = MidnightCanvas,
-                                    containerColor = MidnightCard,
-                                    labelColor = PearlWhite
-                                ),
-                                border = FilterChipDefaults.filterChipBorder(
-                                    borderColor = HairlineBorder,
-                                    selectedBorderColor = PearlBlue,
-                                    enabled = true,
-                                    selected = selectedFilter == filter
-                                )
+                                label = { Text(filter.label) }
                             )
                         }
                     }
@@ -188,14 +162,14 @@ fun SearchScreen(
                     Icon(
                         imageVector = Icons.Default.FilterList,
                         contentDescription = null,
-                        tint = SlateMuted,
-                        modifier = Modifier.size(48.dp)
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(44.dp)
                     )
                     Spacer(modifier = Modifier.height(12.dp))
                     Text(
-                        text = if (mediaList.isEmpty()) "Your vault is empty" else "No matching photos found",
-                        color = SlateMuted,
-                        fontSize = 14.sp
+                        text = if (mediaList.isEmpty()) "Your vault is empty" else "No matching items",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
@@ -205,17 +179,17 @@ fun SearchScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding),
-                contentPadding = PaddingValues(2.dp),
-                horizontalArrangement = Arrangement.spacedBy(2.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
+                contentPadding = PaddingValues(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                verticalArrangement = Arrangement.spacedBy(3.dp)
             ) {
                 items(filteredList, key = { it.id }) { item ->
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
                             .aspectRatio(1f)
-                            .clip(RoundedCornerShape(4.dp))
-                            .clickable { onPhotoClick(item) }
+                            .clip(PhotoTileShape)
+                            .clickable { onPhotoClick(item, filteredList) }
                     ) {
                         EncryptedThumbnail(
                             media = item,

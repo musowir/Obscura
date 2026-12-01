@@ -22,6 +22,8 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayInputStream
+import java.io.File
 import java.io.FileInputStream
 import java.io.InputStream
 
@@ -37,7 +39,7 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
     private val _selectedAlbumId = MutableStateFlow<String?>(null)
     val selectedAlbumId: StateFlow<String?> = _selectedAlbumId.asStateFlow()
 
-    private val _gridColumns = MutableStateFlow(3)
+    private val _gridColumns = MutableStateFlow(preferences.gridColumns)
     val gridColumns: StateFlow<Int> = _gridColumns.asStateFlow()
 
     private val _searchQuery = MutableStateFlow("")
@@ -51,6 +53,13 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
 
     private val _importMessage = MutableStateFlow<String?>(null)
     val importMessage: StateFlow<String?> = _importMessage.asStateFlow()
+
+    private val _urisPendingDeletion = MutableStateFlow<List<Uri>?>(null)
+    val urisPendingDeletion: StateFlow<List<Uri>?> = _urisPendingDeletion.asStateFlow()
+
+    fun clearUrisPendingDeletion() {
+        _urisPendingDeletion.value = null
+    }
 
     val isSelectionMode: StateFlow<Boolean> = _selectedMediaIds
         .map { it.isNotEmpty() }
@@ -81,7 +90,9 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun setGridColumns(cols: Int) {
-        _gridColumns.value = cols.coerceIn(2, 5)
+        val clamped = cols.coerceIn(2, 6)
+        _gridColumns.value = clamped
+        preferences.gridColumns = clamped
     }
 
     fun setSearchQuery(query: String) {
@@ -120,6 +131,7 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
             _isImporting.value = true
             var importedCount = 0
             val errors = mutableListOf<String>()
+            val successfullyImportedUris = mutableListOf<Uri>()
 
             DebugLogger.i("GalleryVM", "importUris started: received ${uris.size} URIs to import")
 
@@ -169,11 +181,16 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
                             DebugLogger.d("GalleryVM", "Stream obtained via $streamMethod for URI #${index + 1}, passing to repository.importImage")
 
                             val result = stream.use { inStream ->
-                                repository.importImage(inStream, mimeType, albumId)
+                                if (mimeType.startsWith("video/", ignoreCase = true)) {
+                                    repository.importVideoFromUri(uri, inStream, mimeType, albumId)
+                                } else {
+                                    repository.importImage(inStream, mimeType, albumId)
+                                }
                             }
 
                             if (result != null) {
                                 importedCount++
+                                successfullyImportedUris.add(uri)
                                 DebugLogger.i("GalleryVM", "Imported photo #${index + 1} successfully: id=${result.id}, size=${result.sizeBytes}")
                             } else {
                                 val err = "Encryption failed for photo #${index + 1} (repository returned null)"
@@ -195,12 +212,16 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
             }
 
             if (importedCount > 0) {
-                val errSuffix = if (errors.isNotEmpty()) " (${errors.size} failed)" else ""
-                _importMessage.value = "Secured $importedCount item${if (importedCount == 1) "" else "s"} into vault$errSuffix"
+                val errSuffix = if (errors.isNotEmpty()) ", ${errors.size} failed" else ""
+                _importMessage.value = "Moved $importedCount item${if (importedCount == 1) "" else "s"} to Obscura$errSuffix"
+
+                if (preferences.isMoveModeEnabled && successfullyImportedUris.isNotEmpty()) {
+                    _urisPendingDeletion.value = successfullyImportedUris
+                }
             } else if (errors.isNotEmpty()) {
                 _importMessage.value = errors.first()
             } else {
-                _importMessage.value = "No photos could be imported"
+                _importMessage.value = "No media could be imported"
             }
         }
     }
@@ -209,16 +230,79 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
         importUris(app, uris, albumId)
     }
 
+    fun importCapturedPhoto(jpegBytes: ByteArray, onComplete: (Boolean) -> Unit = {}) {
+        viewModelScope.launch {
+            _isImporting.value = true
+            try {
+                val result = ByteArrayInputStream(jpegBytes).use { stream ->
+                    repository.importImage(stream, "image/jpeg", EncryptedMedia.DEFAULT_ALBUM_ID)
+                }
+                if (result != null) {
+                    _importMessage.value = "Photo encrypted directly in Obscura"
+                    onComplete(true)
+                } else {
+                    _importMessage.value = "Could not save photo to vault"
+                    onComplete(false)
+                }
+            } catch (t: Throwable) {
+                DebugLogger.e("GalleryVM", "Camera photo import failed", t)
+                _importMessage.value = "Could not save photo to vault"
+                onComplete(false)
+            } finally {
+                com.obscura.gallery.crypto.SecureMemory.wipe(jpegBytes)
+                _isImporting.value = false
+            }
+        }
+    }
+
+    fun importCapturedVideo(tempVideoFile: File, onComplete: (Boolean) -> Unit = {}) {
+        viewModelScope.launch {
+            _isImporting.value = true
+            try {
+                val result = repository.importCapturedVideoFile(tempVideoFile, "video/mp4", EncryptedMedia.DEFAULT_ALBUM_ID)
+                if (result != null) {
+                    _importMessage.value = "Video encrypted directly in Obscura"
+                    onComplete(true)
+                } else {
+                    _importMessage.value = "Could not save video to vault"
+                    onComplete(false)
+                }
+            } catch (t: Throwable) {
+                DebugLogger.e("GalleryVM", "Camera video import failed", t)
+                _importMessage.value = "Could not save video to vault"
+                onComplete(false)
+            } finally {
+                if (tempVideoFile.exists()) tempVideoFile.delete()
+                _isImporting.value = false
+            }
+        }
+    }
+
+    fun favoriteSelected() {
+        viewModelScope.launch {
+            val selected = _selectedMediaIds.value
+            for (id in selected) {
+                repository.toggleFavorite(id)
+            }
+            clearSelection()
+        }
+    }
+
     fun deleteSelected() {
         viewModelScope.launch {
             val toDelete = _selectedMediaIds.value
             val currentMedia = mediaList.value
+            var count = 0
             for (item in currentMedia) {
                 if (toDelete.contains(item.id)) {
-                    repository.deleteMedia(item)
+                    repository.softDeleteMedia(item)
+                    count++
                 }
             }
             clearSelection()
+            if (count > 0) {
+                _importMessage.value = "Moved $count item${if (count == 1) "" else "s"} to Recently deleted"
+            }
         }
     }
 

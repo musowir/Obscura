@@ -217,6 +217,63 @@ open class CatalogDatabase(
         db.update("media", SQLiteDatabase.CONFLICT_ABORT, values, "id = ?", arrayOf(mediaId))
     }
 
+    fun restoreMedia(mediaId: String) {
+        val values = ContentValues().apply {
+            putNull("deleted_at")
+        }
+        db.update("media", SQLiteDatabase.CONFLICT_ABORT, values, "id = ?", arrayOf(mediaId))
+    }
+
+    fun getRecentlyDeletedMedia(): List<MediaRecord> {
+        val list = mutableListOf<MediaRecord>()
+        val sql = "SELECT * FROM media WHERE deleted_at IS NOT NULL ORDER BY deleted_at DESC"
+        db.query(sql).use { cursor ->
+            val idIdx = cursor.getColumnIndexOrThrow("id")
+            val blobIdIdx = cursor.getColumnIndexOrThrow("blob_id")
+            val typeIdx = cursor.getColumnIndexOrThrow("type")
+            val mimeIdx = cursor.getColumnIndexOrThrow("mime")
+            val widthIdx = cursor.getColumnIndexOrThrow("width")
+            val heightIdx = cursor.getColumnIndexOrThrow("height")
+            val durationIdx = cursor.getColumnIndexOrThrow("duration_ms")
+            val takenIdx = cursor.getColumnIndexOrThrow("taken_at")
+            val addedIdx = cursor.getColumnIndexOrThrow("added_at")
+            val sizeIdx = cursor.getColumnIndexOrThrow("size_bytes")
+            val favIdx = cursor.getColumnIndexOrThrow("is_favorite")
+            val delIdx = cursor.getColumnIndexOrThrow("deleted_at")
+
+            while (cursor.moveToNext()) {
+                list.add(
+                    MediaRecord(
+                        id = cursor.getString(idIdx),
+                        blobId = cursor.getString(blobIdIdx),
+                        type = cursor.getString(typeIdx),
+                        mime = cursor.getString(mimeIdx),
+                        width = cursor.getInt(widthIdx),
+                        height = cursor.getInt(heightIdx),
+                        durationMs = cursor.getLong(durationIdx),
+                        takenAt = cursor.getLong(takenIdx),
+                        addedAt = cursor.getLong(addedIdx),
+                        sizeBytes = cursor.getLong(sizeIdx),
+                        isFavorite = cursor.getInt(favIdx) == 1,
+                        deletedAt = if (cursor.isNull(delIdx)) null else cursor.getLong(delIdx)
+                    )
+                )
+            }
+        }
+        return list
+    }
+
+    fun getExpiredTombstones(cutoffTimestamp: Long): List<Pair<String, String>> {
+        val list = mutableListOf<Pair<String, String>>()
+        val sql = "SELECT id, blob_id FROM media WHERE deleted_at IS NOT NULL AND deleted_at < ?"
+        db.query(sql, arrayOf(cutoffTimestamp.toString())).use { cursor ->
+            while (cursor.moveToNext()) {
+                list.add(cursor.getString(0) to cursor.getString(1))
+            }
+        }
+        return list
+    }
+
     fun permanentlyDeleteMedia(mediaId: String) {
         db.delete("media", "id = ?", arrayOf(mediaId))
         db.delete("thumbnails", "media_id = ?", arrayOf(mediaId))
@@ -282,7 +339,23 @@ open class CatalogDatabase(
         return list
     }
 
+    fun deleteAlbum(albumId: String) {
+        db.delete("album_media", "album_id = ?", arrayOf(albumId))
+        db.delete("albums", "id = ?", arrayOf(albumId))
+    }
+
+    fun getMediaAlbumMap(): Map<String, String> {
+        val map = mutableMapOf<String, String>()
+        db.query("SELECT media_id, album_id FROM album_media ORDER BY added_at ASC").use { cursor ->
+            while (cursor.moveToNext()) {
+                map[cursor.getString(0)] = cursor.getString(1)
+            }
+        }
+        return map
+    }
+
     fun addMediaToAlbum(albumId: String, mediaId: String, addedAt: Long = System.currentTimeMillis()) {
+        db.delete("album_media", "media_id = ?", arrayOf(mediaId))
         val values = ContentValues().apply {
             put("album_id", albumId)
             put("media_id", mediaId)

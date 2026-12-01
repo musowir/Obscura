@@ -1,5 +1,6 @@
 package com.obscura.gallery.ui.screens.albums
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -16,20 +17,20 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -44,20 +45,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.obscura.gallery.data.model.Album
 import com.obscura.gallery.data.model.EncryptedMedia
 import com.obscura.gallery.data.repository.VaultRepository
 import com.obscura.gallery.ui.components.EncryptedThumbnail
-import com.obscura.gallery.ui.theme.FavoriteGold
-import com.obscura.gallery.ui.theme.MidnightCanvas
-import com.obscura.gallery.ui.theme.MidnightCard
-import com.obscura.gallery.ui.theme.MidnightCardElevated
-import com.obscura.gallery.ui.theme.PearlBlue
-import com.obscura.gallery.ui.theme.PearlWhite
-import com.obscura.gallery.ui.theme.SlateMuted
+import com.obscura.gallery.ui.designsystem.AlbumTileShape
+import com.obscura.gallery.ui.designsystem.ControlShape
+import com.obscura.gallery.ui.designsystem.FunctionalFavoriteDark
+import com.obscura.gallery.ui.designsystem.TabularFigures
 import kotlinx.coroutines.launch
 
 @Composable
@@ -68,18 +66,22 @@ fun AlbumsScreen(
 ) {
     val albums by repository.albums.collectAsState()
     val mediaList by repository.mediaList.collectAsState()
+    val deletedList by repository.recentlyDeletedList.collectAsState()
     val scope = rememberCoroutineScope()
 
     var showCreateDialog by remember { mutableStateOf(false) }
     var newAlbumName by remember { mutableStateOf("") }
 
+    val leadAlbum = albums.firstOrNull { it.id == EncryptedMedia.DEFAULT_ALBUM_ID }
+    val otherAlbums = albums.filter { it.id != EncryptedMedia.DEFAULT_ALBUM_ID }
+
     Scaffold(
         modifier = modifier.fillMaxSize(),
-        containerColor = MidnightCanvas,
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             Surface(
                 modifier = Modifier.fillMaxWidth(),
-                color = MidnightCanvas
+                color = MaterialTheme.colorScheme.background
             ) {
                 Row(
                     modifier = Modifier
@@ -90,17 +92,15 @@ fun AlbumsScreen(
                 ) {
                     Text(
                         text = "Albums",
-                        fontSize = 24.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = PearlWhite,
-                        letterSpacing = (-0.5).sp
+                        style = MaterialTheme.typography.headlineMedium,
+                        color = MaterialTheme.colorScheme.onBackground
                     )
 
                     IconButton(onClick = { showCreateDialog = true }) {
                         Icon(
                             imageVector = Icons.Default.Add,
-                            contentDescription = "New Album",
-                            tint = PearlWhite
+                            contentDescription = "New album",
+                            tint = MaterialTheme.colorScheme.onBackground
                         )
                     }
                 }
@@ -113,31 +113,97 @@ fun AlbumsScreen(
                 .fillMaxSize()
                 .padding(innerPadding),
             contentPadding = PaddingValues(16.dp),
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
-            verticalArrangement = Arrangement.spacedBy(20.dp)
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            verticalArrangement = Arrangement.spacedBy(18.dp)
         ) {
-            items(albums, key = { it.id }) { album ->
-                val coverMedia = mediaList.firstOrNull {
-                    when (album.id) {
-                        EncryptedMedia.DEFAULT_ALBUM_ID -> true
-                        EncryptedMedia.FAVORITES_ALBUM_ID -> it.isFavorite
-                        else -> it.albumId == album.id
+            // Wide lead card for All Media (varying cover hierarchy per Brief §6.5)
+            if (leadAlbum != null) {
+                item(
+                    key = leadAlbum.id,
+                    span = { GridItemSpan(maxLineSpan) }
+                ) {
+                    val leadCover = mediaList.firstOrNull()
+                    Surface(
+                        shape = AlbumTileShape,
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(AlbumTileShape)
+                            .clickable { onAlbumClick(leadAlbum) }
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(72.dp)
+                                    .clip(AlbumTileShape)
+                                    .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (leadCover != null) {
+                                    EncryptedThumbnail(
+                                        media = leadCover,
+                                        repository = repository,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Default.Folder,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(30.dp)
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.width(16.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "All media",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text(
+                                    text = "${leadAlbum.itemCount} items",
+                                    style = MaterialTheme.typography.bodySmall.copy(
+                                        fontFeatureSettings = TabularFigures
+                                    ),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
                     }
+                }
+            }
+
+            items(otherAlbums, key = { it.id }) { album ->
+                val isTrash = album.id == EncryptedMedia.TRASH_ALBUM_ID
+                val isFav = album.id == EncryptedMedia.FAVORITES_ALBUM_ID
+
+                val coverMedia = when {
+                    isTrash -> deletedList.firstOrNull()
+                    isFav -> mediaList.firstOrNull { it.isFavorite }
+                    else -> mediaList.firstOrNull { it.albumId == album.id }
                 }
 
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
+                        .clip(AlbumTileShape)
                         .clickable { onAlbumClick(album) }
                 ) {
-                    // Album Cover Box
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
                             .aspectRatio(1f)
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(MidnightCard),
+                            .clip(AlbumTileShape)
+                            .background(MaterialTheme.colorScheme.surfaceContainer),
                         contentAlignment = Alignment.Center
                     ) {
                         if (coverMedia != null) {
@@ -148,10 +214,18 @@ fun AlbumsScreen(
                             )
                         } else {
                             Icon(
-                                imageVector = if (album.id == EncryptedMedia.FAVORITES_ALBUM_ID) Icons.Default.Favorite else Icons.Default.Folder,
+                                imageVector = when {
+                                    isFav -> Icons.Default.Favorite
+                                    isTrash -> Icons.Default.DeleteOutline
+                                    else -> Icons.Default.Folder
+                                },
                                 contentDescription = null,
-                                tint = if (album.id == EncryptedMedia.FAVORITES_ALBUM_ID) FavoriteGold else SlateMuted,
-                                modifier = Modifier.size(36.dp)
+                                tint = when {
+                                    isFav -> FunctionalFavoriteDark
+                                    isTrash -> MaterialTheme.colorScheme.error
+                                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                modifier = Modifier.size(34.dp)
                             )
                         }
                     }
@@ -159,46 +233,37 @@ fun AlbumsScreen(
                     Spacer(modifier = Modifier.height(8.dp))
 
                     Text(
-                        text = album.name,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = PearlWhite,
+                        text = when {
+                            isTrash -> "Recently deleted"
+                            else -> album.name
+                        },
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onBackground,
                         maxLines = 1
                     )
                     Text(
                         text = "${album.itemCount} items",
-                        fontSize = 12.sp,
-                        color = SlateMuted
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            fontFeatureSettings = TabularFigures
+                        ),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
         }
 
-        // New Album Dialog
         if (showCreateDialog) {
             AlertDialog(
                 onDismissRequest = { showCreateDialog = false },
-                containerColor = MidnightCardElevated,
-                title = {
-                    Text(
-                        "New Album",
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = PearlWhite
-                    )
-                },
+                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                title = { Text("New album", fontWeight = FontWeight.SemiBold) },
                 text = {
                     OutlinedTextField(
                         value = newAlbumName,
                         onValueChange = { newAlbumName = it },
-                        placeholder = { Text("Album Name", color = SlateMuted) },
+                        placeholder = { Text("Album name") },
                         singleLine = true,
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = PearlBlue,
-                            unfocusedBorderColor = MidnightCard,
-                            focusedTextColor = PearlWhite,
-                            unfocusedTextColor = PearlWhite
-                        ),
+                        shape = ControlShape,
                         modifier = Modifier.fillMaxWidth()
                     )
                 },
@@ -207,23 +272,19 @@ fun AlbumsScreen(
                         onClick = {
                             if (newAlbumName.isNotBlank()) {
                                 scope.launch {
-                                    repository.createAlbum(newAlbumName)
+                                    repository.createAlbum(newAlbumName.trim())
                                     newAlbumName = ""
                                     showCreateDialog = false
                                 }
                             }
-                        },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = PearlBlue,
-                            contentColor = MidnightCanvas
-                        )
+                        }
                     ) {
-                        Text("Create", fontWeight = FontWeight.SemiBold)
+                        Text("Create")
                     }
                 },
                 dismissButton = {
                     TextButton(onClick = { showCreateDialog = false }) {
-                        Text("Cancel", color = SlateMuted)
+                        Text("Cancel")
                     }
                 }
             )

@@ -1,4 +1,5 @@
 <resources>
     <string name="app_name">Obscura</string>
-    <string name="app_disguise_name">Calculator</string>
+    <string name="app_alias_utility">System Tools</string>
+    <string name="app_alias_storage">Local Cache</string>
 </resources>

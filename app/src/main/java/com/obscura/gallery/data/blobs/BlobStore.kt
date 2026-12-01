@@ -62,20 +62,27 @@ class BlobStore(
         sourceStream: InputStream,
         fileKey: ByteArray,
         mediaId: String
-    ): File {
+    ): File = writeBlobWithByteCount(blobId, sourceStream, fileKey, mediaId).first
+
+    fun writeBlobWithByteCount(
+        blobId: String,
+        sourceStream: InputStream,
+        fileKey: ByteArray,
+        mediaId: String
+    ): Pair<File, Long> {
         val destFile = resolveBlobFile(blobId)
         val shardDir = destFile.parentFile ?: baseBlobsDir
         shardDir.mkdirs()
 
         val tempFile = File(shardDir, ".$blobId.tmp")
         DebugLogger.d("BlobStore", "writeBlob start: blobId=$blobId, shardDir=${shardDir.name}, destFile=${destFile.name}")
+        var totalRead = 0L
 
         try {
             FileOutputStream(tempFile).use { rawOut ->
                 StreamingContainerV2.createEncryptingStream(rawOut, fileKey, mediaId).use { encryptingOut ->
                     val buffer = ByteArray(32768)
                     var bytesRead: Int
-                    var totalRead = 0L
 
                     while (sourceStream.read(buffer).also { bytesRead = it } != -1) {
                         encryptingOut.write(buffer, 0, bytesRead)
@@ -105,7 +112,7 @@ class BlobStore(
             }
 
             DebugLogger.d("BlobStore", "writeBlob completed: destFile=${destFile.name}, exists=${destFile.exists()}, length=${destFile.length()}")
-            return destFile
+            return destFile to totalRead
         } catch (e: Exception) {
             DebugLogger.e("BlobStore", "writeBlob failed for blobId=$blobId", e)
             // Interrupted or failed write: clean up partial temp file

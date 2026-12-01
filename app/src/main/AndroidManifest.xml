@@ -5,6 +5,10 @@
     <!-- Strictly NO broad storage permissions (uses Android Photo Picker and SAF) -->
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
     <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+
+    <uses-feature android:name="android.hardware.camera.any" android:required="false" />
 
     <application
         android:name=".ObscuraApp"
@@ -16,17 +20,57 @@
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
         android:theme="@style/Theme.Obscura">
-        
+
         <activity
             android:name=".MainActivity"
             android:exported="true"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"
-            android:windowSoftInputMode="adjustResize">
+            android:windowSoftInputMode="adjustResize" />
+
+        <!-- Default Obscura Launcher Icon -->
+        <activity-alias
+            android:name=".AliasDefault"
+            android:enabled="true"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher"
+            android:label="@string/app_name"
+            android:roundIcon="@mipmap/ic_launcher_round"
+            android:targetActivity=".MainActivity">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-        </activity>
+        </activity-alias>
+
+        <!-- Discreet Neutral Alias 1: System Tools -->
+        <activity-alias
+            android:name=".AliasUtility"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_utility"
+            android:label="@string/app_alias_utility"
+            android:roundIcon="@mipmap/ic_launcher_utility"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <!-- Discreet Neutral Alias 2: Local Cache -->
+        <activity-alias
+            android:name=".AliasStorage"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_storage"
+            android:label="@string/app_alias_storage"
+            android:roundIcon="@mipmap/ic_launcher_storage"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
 
     </application>
 

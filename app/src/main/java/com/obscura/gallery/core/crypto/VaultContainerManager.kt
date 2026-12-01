@@ -174,4 +174,107 @@ class VaultContainerManager(private val baseVaultsDir: File) {
         val decoyHeader = File(File(baseVaultsDir, VAULT_DECOY_DIR), HEADER_FILE_NAME)
         return primaryHeader.exists() && decoyHeader.exists()
     }
+
+    fun getVaultDir(isPrimary: Boolean): File {
+        val dir = File(baseVaultsDir, if (isPrimary) VAULT_PRIMARY_DIR else VAULT_DECOY_DIR)
+        dir.mkdirs()
+        File(dir, BLOBS_DIR_NAME).mkdirs()
+        File(dir, DB_DIR_NAME).mkdirs()
+        return dir
+    }
+
+    /**
+     * Changes the passcode on slot 0 of the specified vault after verifying [oldPasscode].
+     * Re-wraps only the slot header; encrypted blobs and database remain untouched.
+     */
+    fun changePasscode(
+        isPrimary: Boolean,
+        oldPasscode: CharArray,
+        newPasscode: CharArray,
+        keystoreSecret: ByteArray? = null,
+        params: Argon2KeyDerivation.Argon2Params = Argon2KeyDerivation.DEFAULT_PARAMS
+    ): Boolean {
+        val dir = getVaultDir(isPrimary)
+        val header = readHeader(dir) ?: return false
+        return try {
+            val updated = header.changeSlotPasscode(
+                slotId = 0,
+                oldPasscode = oldPasscode,
+                newPasscode = newPasscode,
+                keystoreSecret = keystoreSecret,
+                newParams = params
+            )
+            writeHeader(dir, updated)
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /**
+     * Re-wraps slot 0 of the specified vault using the already-unlocked [vmk],
+     * e.g., when setting or resetting the decoy passcode from Settings while in primary session.
+     */
+    fun resetPasscodeWithVmk(
+        isPrimary: Boolean,
+        vmk: ByteArray,
+        newPasscode: CharArray,
+        keystoreSecret: ByteArray? = null,
+        params: Argon2KeyDerivation.Argon2Params = Argon2KeyDerivation.DEFAULT_PARAMS
+    ): Boolean {
+        val dir = getVaultDir(isPrimary)
+        val existing = readHeader(dir)
+        val newSlot0 = KeySlot.createSlot(
+            slotId = 0,
+            slotType = KeySlot.TYPE_PASSCODE_KEYSTORE,
+            vmk = vmk,
+            passcode = newPasscode,
+            keystoreSecret = keystoreSecret,
+            params = params
+        )
+        val updated = if (existing != null) {
+            val otherSlots = existing.slots.filter { it.slotId != 0 }
+            existing.copy(slots = listOf(newSlot0) + otherSlots)
+        } else {
+            VaultKeyHeader(
+                version = VaultKeyHeader.CURRENT_VERSION,
+                createdAtTimestamp = System.currentTimeMillis(),
+                slots = listOf(newSlot0)
+            )
+        }
+        writeHeader(dir, updated)
+        return true
+    }
+
+    /**
+     * Resets the decoy container's passcode using a known/freshly generated decoy VMK.
+     * Note: If decoy vault already has data, preserving its VMK requires unlocking decoy first;
+     * when re-keying decoy from primary Settings, this re-initializes the decoy slot if empty or
+     * re-wraps if old decoy passcode is supplied.
+     */
+    fun configureDecoyPasscode(
+        newDecoyPasscode: CharArray,
+        oldDecoyPasscode: CharArray? = null,
+        keystoreSecret: ByteArray? = null,
+        params: Argon2KeyDerivation.Argon2Params = Argon2KeyDerivation.DEFAULT_PARAMS
+    ) {
+        val decoyDir = getVaultDir(isPrimary = false)
+        val existingHeader = readHeader(decoyDir)
+        if (existingHeader != null && oldDecoyPasscode != null) {
+            if (changePasscode(false, oldDecoyPasscode, newDecoyPasscode, keystoreSecret, params)) {
+                return
+            }
+        }
+        // Create fresh decoy header (or replace unreachable decoy container)
+        val (newHeader, newVmk) = VaultKeyHeader.createNewVault(
+            passcode = newDecoyPasscode,
+            keystoreSecret = keystoreSecret,
+            params = params
+        )
+        try {
+            writeHeader(decoyDir, newHeader)
+        } finally {
+            Arrays.fill(newVmk, 0.toByte())
+        }
+    }
 }

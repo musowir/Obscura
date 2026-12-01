@@ -69,10 +69,10 @@ import com.obscura.gallery.data.model.VaultSession
 import com.obscura.gallery.data.repository.VaultPreferences
 import com.obscura.gallery.data.repository.VaultRepository
 import com.obscura.gallery.ui.components.ApertureIrisIndicator
-import com.obscura.gallery.ui.theme.MidnightCanvas
-import com.obscura.gallery.ui.theme.PearlWhite
-import com.obscura.gallery.ui.theme.SlateMuted
+import com.obscura.gallery.ui.screens.security.BackupRestoreScreen
 import com.obscura.gallery.ui.theme.rememberObscuraHaptics
+import com.obscura.gallery.util.SilentIntruderCapture
+import java.security.SecureRandom
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -119,6 +119,7 @@ fun LockScreen(
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var isProcessing by remember { mutableStateOf(false) }
     var isVaultKeyLost by remember { mutableStateOf(false) }
+    var showRestoreBackup by remember { mutableStateOf(false) }
 
     // Live lockout timer
     var lockoutRemainingSeconds by remember {
@@ -189,14 +190,19 @@ fun LockScreen(
                     SecureMemory.wipe(pinChars)
                 } else {
                     if (pin == setupFirstPin) {
-                        // Initialize primary and decoy vaults
+                        // Initialize primary and decoy vaults with unguessable initial decoy passcode
                         withContext(Dispatchers.IO) {
-                            val decoyPasscode = (pin.reversed() + "9").toCharArray() // distinct decoy passcode
-                            containerManager.initializeVaults(
-                                primaryPasscode = pinChars,
-                                decoyPasscode = decoyPasscode,
-                                params = Argon2KeyDerivation.DEFAULT_PARAMS
-                            )
+                            val randomBytes = ByteArray(16).also { SecureRandom().nextBytes(it) }
+                            val decoyPasscode = randomBytes.joinToString("") { "%02x".format(it) }.toCharArray()
+                            try {
+                                containerManager.initializeVaults(
+                                    primaryPasscode = pinChars,
+                                    decoyPasscode = decoyPasscode,
+                                    params = Argon2KeyDerivation.DEFAULT_PARAMS
+                                )
+                            } finally {
+                                SecureMemory.wipe(decoyPasscode)
+                            }
                         }
 
                         // Unlock vault
@@ -256,6 +262,17 @@ fun LockScreen(
                     }
                     is VaultContainerManager.UnlockResult.Failure -> {
                         val lockout = attemptLimiter.recordFailedAttempt()
+                        val failedCount = attemptLimiter.getFailedAttemptCount()
+                        if (preferences.isBreakInDetectionEnabled && failedCount >= preferences.breakInThreshold) {
+                            scope.launch(Dispatchers.IO) {
+                                SilentIntruderCapture.captureAndSeal(
+                                    context = context,
+                                    sealDir = repository.intruderSealDir,
+                                    eventsDir = repository.intruderEventsDir,
+                                    attemptCount = failedCount
+                                )
+                            }
+                        }
                         if (lockout > 0) {
                             lockoutRemainingSeconds = lockout
                             triggerError("Too many failed attempts. Locked out.")
@@ -268,10 +285,23 @@ fun LockScreen(
         }
     }
 
+    if (showRestoreBackup) {
+        BackupRestoreScreen(
+            isRestoreOnly = true,
+            onRestoredAndUnlocked = {
+                showRestoreBackup = false
+                isVaultInitialized = true
+                onUnlocked()
+            },
+            onBack = { showRestoreBackup = false }
+        )
+        return
+    }
+
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(MidnightCanvas),
+            .background(MaterialTheme.colorScheme.background),
         contentAlignment = Alignment.Center
     ) {
         if (lockoutRemainingSeconds > 0) {
@@ -279,10 +309,13 @@ fun LockScreen(
             LockedOutView(remainingSeconds = lockoutRemainingSeconds)
         } else if (isVaultKeyLost) {
             // Vault-key-lost state per P1-10
-            VaultKeyLostView(onEnterPasscode = {
-                isVaultKeyLost = false
-                showKeypad = true
-            })
+            VaultKeyLostView(
+                onEnterPasscode = {
+                    isVaultKeyLost = false
+                    showKeypad = true
+                },
+                onRestoreBackup = { showRestoreBackup = true }
+            )
         } else if (hasBiometrics && !showKeypad) {
             // Biometric-first view (no number pad shown initially)
             Column(
@@ -299,7 +332,7 @@ fun LockScreen(
                     style = MaterialTheme.typography.titleLarge.copy(
                         fontSize = 22.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = PearlWhite
+                        color = MaterialTheme.colorScheme.onBackground
                     )
                 )
 
@@ -309,7 +342,7 @@ fun LockScreen(
                     text = "Confirm biometric credentials to open vault",
                     style = MaterialTheme.typography.bodyMedium.copy(
                         fontSize = 14.sp,
-                        color = SlateMuted
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     ),
                     textAlign = TextAlign.Center
                 )
@@ -327,7 +360,7 @@ fun LockScreen(
                     modifier = Modifier
                         .size(64.dp)
                         .clip(CircleShape)
-                        .background(Color(0x14FFFFFF))
+                        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
                 ) {
                     Icon(
                         imageVector = Icons.Default.Fingerprint,
@@ -344,7 +377,7 @@ fun LockScreen(
                 ) {
                     Text(
                         text = "Use passcode",
-                        color = SlateMuted,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Medium
                     )
@@ -372,7 +405,7 @@ fun LockScreen(
                     style = MaterialTheme.typography.headlineSmall.copy(
                         fontSize = 20.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = if (hasError) Color(0xFFBA1A1A) else PearlWhite
+                        color = if (hasError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onBackground
                     )
                 )
 
@@ -386,18 +419,18 @@ fun LockScreen(
                     },
                     style = MaterialTheme.typography.bodyMedium.copy(
                         fontSize = 13.sp,
-                        color = SlateMuted
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     ),
                     textAlign = TextAlign.Center
                 )
 
                 if (!isVaultInitialized && !isConfirmingSetup) {
-                    Spacer(modifier = Modifier.height(12.dp))
+                    Spacer(modifier = Modifier.height(10.dp))
                     Text(
                         text = "Resetting device lock screen permanently invalidates hardware keys.",
                         style = MaterialTheme.typography.labelSmall.copy(
                             fontSize = 11.sp,
-                            color = Color(0xFF8E9099)
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f)
                         ),
                         textAlign = TextAlign.Center
                     )
@@ -417,9 +450,9 @@ fun LockScreen(
                         val isFilled = i < enteredPin.length
                         val dotColor by animateColorAsState(
                             targetValue = when {
-                                hasError -> Color(0xFFBA1A1A)
-                                isFilled -> PearlWhite
-                                else -> Color(0x28FFFFFF)
+                                hasError -> MaterialTheme.colorScheme.error
+                                isFilled -> MaterialTheme.colorScheme.onBackground
+                                else -> MaterialTheme.colorScheme.outlineVariant
                             },
                             label = "dotColor"
                         )
@@ -473,6 +506,13 @@ fun LockScreen(
                         }
                     } else null
                 )
+
+                if (!isVaultInitialized && !isConfirmingSetup) {
+                    Spacer(modifier = Modifier.height(16.dp))
+                    TextButton(onClick = { showRestoreBackup = true }) {
+                        Text("Restore from backup", color = MaterialTheme.colorScheme.primary)
+                    }
+                }
             }
         }
     }
@@ -493,7 +533,7 @@ private fun LockedOutView(
         Icon(
             imageVector = Icons.Default.Lock,
             contentDescription = null,
-            tint = Color(0xFFBA1A1A),
+            tint = MaterialTheme.colorScheme.error,
             modifier = Modifier.size(56.dp)
         )
 
@@ -504,7 +544,7 @@ private fun LockedOutView(
             style = MaterialTheme.typography.titleLarge.copy(
                 fontSize = 22.sp,
                 fontWeight = FontWeight.SemiBold,
-                color = PearlWhite
+                color = MaterialTheme.colorScheme.onBackground
             )
         )
 
@@ -514,7 +554,7 @@ private fun LockedOutView(
             text = "Too many failed unlock attempts. Try again in ${remainingSeconds}s.",
             style = MaterialTheme.typography.bodyLarge.copy(
                 fontSize = 15.sp,
-                color = SlateMuted
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             ),
             textAlign = TextAlign.Center
         )
@@ -524,6 +564,7 @@ private fun LockedOutView(
 @Composable
 private fun VaultKeyLostView(
     onEnterPasscode: () -> Unit,
+    onRestoreBackup: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Column(
@@ -536,7 +577,7 @@ private fun VaultKeyLostView(
         Icon(
             imageVector = Icons.Default.Warning,
             contentDescription = null,
-            tint = Color(0xFFE25555),
+            tint = MaterialTheme.colorScheme.error,
             modifier = Modifier.size(56.dp)
         )
 
@@ -547,17 +588,17 @@ private fun VaultKeyLostView(
             style = MaterialTheme.typography.titleLarge.copy(
                 fontSize = 22.sp,
                 fontWeight = FontWeight.SemiBold,
-                color = PearlWhite
+                color = MaterialTheme.colorScheme.onBackground
             )
         )
 
         Spacer(modifier = Modifier.height(12.dp))
 
         Text(
-            text = "The device lock screen was modified or removed, which permanently destroyed the hardware encryption key in Keystore. Your photos remain safely encrypted.",
+            text = "The device lock screen was modified or removed, which permanently destroyed the hardware encryption key in Keystore. Unlock with your app passcode or restore from a recovery backup.",
             style = MaterialTheme.typography.bodyMedium.copy(
                 fontSize = 14.sp,
-                color = SlateMuted,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 lineHeight = 20.sp
             ),
             textAlign = TextAlign.Center
@@ -568,13 +609,19 @@ private fun VaultKeyLostView(
         Button(
             onClick = onEnterPasscode,
             shape = RoundedCornerShape(12.dp),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = MaterialTheme.colorScheme.primary,
-                contentColor = MidnightCanvas
-            ),
             modifier = Modifier.fillMaxWidth().height(48.dp)
         ) {
             Text("Enter app passcode", fontWeight = FontWeight.Medium)
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        OutlinedButton(
+            onClick = onRestoreBackup,
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.fillMaxWidth().height(48.dp)
+        ) {
+            Text("Restore from backup", fontWeight = FontWeight.Medium)
         }
     }
 }
@@ -651,7 +698,7 @@ private fun KeypadDigitButton(
     val isPressed by interactionSource.collectIsPressedAsState()
 
     val bgColor by animateColorAsState(
-        targetValue = if (isPressed) Color(0x2EFFFFFF) else Color(0x12FFFFFF),
+        targetValue = if (isPressed) MaterialTheme.colorScheme.surfaceContainerHighest else MaterialTheme.colorScheme.surfaceContainerHigh,
         label = "btnBg"
     )
 
@@ -677,7 +724,7 @@ private fun KeypadDigitButton(
                 style = MaterialTheme.typography.titleLarge.copy(
                     fontSize = 26.sp,
                     fontWeight = FontWeight.Medium,
-                    color = PearlWhite
+                    color = MaterialTheme.colorScheme.onSurface
                 )
             )
             if (letters.isNotEmpty()) {
@@ -686,7 +733,7 @@ private fun KeypadDigitButton(
                     style = MaterialTheme.typography.labelSmall.copy(
                         fontSize = 9.sp,
                         fontWeight = FontWeight.Normal,
-                        color = SlateMuted
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 )
             }
@@ -720,8 +767,8 @@ private fun KeypadIconButton(
             Box(contentAlignment = Alignment.Center) {
                 Icon(
                     imageVector = icon,
-                    contentDescription = null,
-                    tint = SlateMuted,
+                    contentDescription = "Action",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(24.dp)
                 )
             }

@@ -3,13 +3,19 @@ package com.obscura.gallery.data.repository
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.util.LruCache
+import com.obscura.gallery.ObscuraApp
+import com.obscura.gallery.core.crypto.EncryptedMediaDataSource
+import com.obscura.gallery.core.crypto.IntruderLogManager
 import com.obscura.gallery.core.crypto.KeyHierarchy
-import com.obscura.gallery.core.crypto.StreamingContainerV2
+import com.obscura.gallery.core.crypto.VaultBackupManager
+import com.obscura.gallery.core.crypto.VaultContainerManager
 import com.obscura.gallery.core.session.VaultSessionManager
 import com.obscura.gallery.crypto.SecureMemory
 import com.obscura.gallery.data.blobs.BlobStore
+import com.obscura.gallery.data.db.AlbumRecord
 import com.obscura.gallery.data.db.CatalogDatabase
 import com.obscura.gallery.data.db.CatalogRecoveryManager
 import com.obscura.gallery.data.db.MediaRecord
@@ -18,27 +24,26 @@ import com.obscura.gallery.data.model.Album
 import com.obscura.gallery.data.model.EncryptedMedia
 import com.obscura.gallery.data.model.VaultSession
 import com.obscura.gallery.util.DebugLogger
-import org.json.JSONArray
+import com.obscura.gallery.util.ExifStripper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.FileInputStream
 import java.io.InputStream
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * Primary repository managing encrypted file blobs, catalog metadata,
- * in-memory decrypted thumbnail caching, and streaming import/export pipelines.
- *
- * Fully adheres to Agent Brief §5 (P1-4, P1-5, P1-6, P1-8):
- * - Zero v1 container / unsegmented code paths.
- * - Tink AesGcmHkdfStreaming segmented AEAD with constant O(1) memory bound.
- * - Sharded extensionless blob store under noBackupFilesDir with atomic writes and crypto-erase.
+ * Primary repository managing isolated primary/decoy encrypted vaults, sharded BlobStore,
+ * SQLCipher catalog, micro-thumbnail caching, streaming video playback, intruder logs,
+ * and one-time recovery key backups.
  */
 class VaultRepository(private val context: Context) {
 
@@ -47,13 +52,36 @@ class VaultRepository(private val context: Context) {
         val mimeType: String = "image/jpeg"
     )
 
-    val blobStore: BlobStore by lazy {
-        BlobStore(File(context.noBackupFilesDir, "blobs"))
+    private val containerManager: VaultContainerManager by lazy {
+        (context.applicationContext as ObscuraApp).containerManager
     }
 
-    // In-memory decrypted thumbnail cache (15% of available app memory)
+    @Volatile
+    private var activeVaultDir: File = File(context.noBackupFilesDir, "vaults/${VaultContainerManager.VAULT_PRIMARY_DIR}")
+
+    @Volatile
+    var blobStore: BlobStore = BlobStore(File(activeVaultDir, VaultContainerManager.BLOBS_DIR_NAME))
+        private set
+
+    private var recoveryManager: CatalogRecoveryManager = CatalogRecoveryManager(
+        dbDir = File(activeVaultDir, VaultContainerManager.DB_DIR_NAME),
+        snapshotsDir = File(activeVaultDir, "snapshots")
+    )
+
+    private var catalogDb: CatalogDatabase? = null
+
+    val intruderSealDir: File
+        get() = File(context.noBackupFilesDir, "intruder_seal")
+
+    val intruderEventsDir: File
+        get() = File(context.noBackupFilesDir, "intruder_events")
+
+    val cameraTempDir: File
+        get() = File(context.noBackupFilesDir, "cam_tmp").apply { mkdirs() }
+
+    // In-memory decrypted thumbnail cache (1/8th of available app memory)
     private val maxMemory = (Runtime.getRuntime().maxMemory() / 1024).toInt()
-    private val cacheSize = maxMemory / 8
+    private val cacheSize = maxOf(4096, maxMemory / 8)
     private val thumbnailCache = object : LruCache<String, Bitmap>(cacheSize) {
         override fun sizeOf(key: String, bitmap: Bitmap): Int {
             return bitmap.byteCount / 1024
@@ -63,18 +91,16 @@ class VaultRepository(private val context: Context) {
     private val _mediaList = MutableStateFlow<List<EncryptedMedia>>(emptyList())
     val mediaList: StateFlow<List<EncryptedMedia>> = _mediaList.asStateFlow()
 
+    private val _recentlyDeletedList = MutableStateFlow<List<EncryptedMedia>>(emptyList())
+    val recentlyDeletedList: StateFlow<List<EncryptedMedia>> = _recentlyDeletedList.asStateFlow()
+
     private val _albums = MutableStateFlow<List<Album>>(emptyList())
     val albums: StateFlow<List<Album>> = _albums.asStateFlow()
 
-    private val perFileKeys = ConcurrentHashMap<String, ByteArray>()
+    private val _recoveryRequired = MutableStateFlow<String?>(null)
+    val recoveryRequired: StateFlow<String?> = _recoveryRequired.asStateFlow()
 
-    private val recoveryManager by lazy {
-        CatalogRecoveryManager(
-            dbDir = File(context.noBackupFilesDir, "database"),
-            snapshotsDir = File(context.noBackupFilesDir, "snapshots")
-        )
-    }
-    private var catalogDb: CatalogDatabase? = null
+    private val perFileKeys = ConcurrentHashMap<String, ByteArray>()
 
     init {
         VaultSessionManager.registerMemoryCleaner {
@@ -82,25 +108,73 @@ class VaultRepository(private val context: Context) {
         }
     }
 
+    /**
+     * Loads the isolated catalog for either Primary (`vault_0`) or Decoy (`vault_1`).
+     */
     suspend fun loadCatalog(isDecoy: Boolean) = withContext(Dispatchers.IO) {
+        val vaultDir = containerManager.getVaultDir(isPrimary = !isDecoy)
+
+        // One-time seamless migration of top-level blobs/catalog into vault_0 for Primary vault
+        if (!isDecoy) {
+            migrateLegacyTopLevelPrimaryIfNeeded(vaultDir)
+        }
+
+        // Switch active storage targets atomically
+        try {
+            catalogDb?.close()
+        } catch (_: Exception) {}
+        catalogDb = null
+        thumbnailCache.evictAll()
+        _recoveryRequired.value = null
+
+        activeVaultDir = vaultDir
+        blobStore = BlobStore(File(vaultDir, VaultContainerManager.BLOBS_DIR_NAME))
+        recoveryManager = CatalogRecoveryManager(
+            dbDir = File(vaultDir, VaultContainerManager.DB_DIR_NAME),
+            snapshotsDir = File(vaultDir, "snapshots")
+        )
+
         val material = VaultSessionManager.keyMaterial
         val passphrase = material?.withSqlCipherPassphrase { it.clone() }
 
+        // Initialize hybrid RSA sealing keypair for break-in logs (Primary Vault only)
+        if (!isDecoy && material != null && material.isAlive) {
+            val logKey = material.withIntruderLogKey { it.clone() }
+            try {
+                IntruderLogManager.ensureSealingKeys(intruderSealDir, logKey)
+            } catch (e: Exception) {
+                DebugLogger.w("VaultRepo", "Could not initialize intruder sealing keys: ${e.message}")
+            } finally {
+                SecureMemory.wipe(logKey)
+            }
+        }
+
         try {
-            if (catalogDb == null || !catalogDb!!.isOpen) {
-                when (val result = recoveryManager.openOrRecover(passphrase)) {
-                    is CatalogRecoveryManager.OpenResult.Success -> {
-                        catalogDb = result.database
-                        DebugLogger.i("VaultRepo", "Catalog database opened successfully")
-                    }
-                    is CatalogRecoveryManager.OpenResult.RecoveryRequired -> {
-                        DebugLogger.e("VaultRepo", "Catalog database recovery required: ${result.errorMessage}")
-                    }
+            when (val result = recoveryManager.openOrRecover(passphrase)) {
+                is CatalogRecoveryManager.OpenResult.Success -> {
+                    catalogDb = result.database
+                    DebugLogger.i("VaultRepo", "Catalog database opened for ${vaultDir.name}")
+                }
+                is CatalogRecoveryManager.OpenResult.RecoveryRequired -> {
+                    _recoveryRequired.value = result.errorMessage
+                    DebugLogger.e("VaultRepo", "Catalog database recovery required: ${result.errorMessage}")
                 }
             }
 
+            // Auto-purge expired tombstones (> 30 days old)
+            val thirtyDaysAgo = System.currentTimeMillis() - (30L * 24 * 60 * 60 * 1000)
+            val expiredTombstones = catalogDb?.getExpiredTombstones(thirtyDaysAgo) ?: emptyList()
+            for ((expId, expBlobId) in expiredTombstones) {
+                DebugLogger.i("VaultRepo", "Auto-purging expired 30-day tombstone: id=$expId, blob=$expBlobId")
+                blobStore.cryptoErase(expBlobId, null)
+                catalogDb?.permanentlyDeleteMedia(expId)
+                thumbnailCache.remove(expId)
+            }
+
+            val albumMap = catalogDb?.getMediaAlbumMap() ?: emptyMap()
             val records = catalogDb?.getActiveMedia() ?: emptyList()
-            DebugLogger.i("VaultRepo", "Loaded ${records.size} media records from catalog database")
+            val deletedRecords = catalogDb?.getRecentlyDeletedMedia() ?: emptyList()
+            DebugLogger.i("VaultRepo", "Loaded ${records.size} active media and ${deletedRecords.size} deleted records")
 
             val dbMediaList = records.map { record ->
                 EncryptedMedia(
@@ -112,16 +186,38 @@ class VaultRepository(private val context: Context) {
                     height = record.height,
                     sizeBytes = record.sizeBytes,
                     mimeType = record.mime,
-                    albumId = EncryptedMedia.DEFAULT_ALBUM_ID,
+                    albumId = albumMap[record.id] ?: EncryptedMedia.DEFAULT_ALBUM_ID,
                     isFavorite = record.isFavorite,
-                    isDecoy = isDecoy
+                    isDecoy = isDecoy,
+                    deletedAt = null,
+                    durationMs = record.durationMs
                 )
             }
 
-            val mediaListToSet = if (dbMediaList.isNotEmpty()) {
-                dbMediaList
+            val dbDeletedList = deletedRecords.map { record ->
+                EncryptedMedia(
+                    id = record.id,
+                    blobFileName = record.blobId,
+                    dateAdded = record.addedAt,
+                    originalDate = record.takenAt,
+                    width = record.width,
+                    height = record.height,
+                    sizeBytes = record.sizeBytes,
+                    mimeType = record.mime,
+                    albumId = EncryptedMedia.TRASH_ALBUM_ID,
+                    isFavorite = record.isFavorite,
+                    isDecoy = isDecoy,
+                    deletedAt = record.deletedAt ?: System.currentTimeMillis(),
+                    durationMs = record.durationMs
+                )
+            }
+
+            val (mediaListToSet, deletedListToSet) = if (dbMediaList.isNotEmpty() || dbDeletedList.isNotEmpty()) {
+                dbMediaList to dbDeletedList
             } else {
                 val backup = loadCatalogJsonBackup()
+                val activeBackup = backup.filter { it.deletedAt == null }
+                val deletedBackup = backup.filter { it.deletedAt != null }
                 if (backup.isNotEmpty() && catalogDb != null) {
                     DebugLogger.i("VaultRepo", "Syncing ${backup.size} items from backup JSON into catalogDb")
                     for (item in backup) {
@@ -130,49 +226,125 @@ class VaultRepository(private val context: Context) {
                                 MediaRecord(
                                     id = item.id,
                                     blobId = item.blobFileName,
-                                    type = if (item.mimeType.startsWith("video")) "VIDEO" else "IMAGE",
+                                    type = if (item.isVideo) "VIDEO" else "IMAGE",
                                     mime = item.mimeType,
                                     width = item.width,
                                     height = item.height,
-                                    durationMs = 0L,
+                                    durationMs = item.durationMs,
                                     takenAt = item.originalDate,
                                     addedAt = item.dateAdded,
                                     sizeBytes = item.sizeBytes,
                                     isFavorite = item.isFavorite,
-                                    deletedAt = null
+                                    deletedAt = item.deletedAt
                                 )
                             )
+                            if (item.albumId != EncryptedMedia.DEFAULT_ALBUM_ID && item.albumId != EncryptedMedia.TRASH_ALBUM_ID) {
+                                catalogDb?.addMediaToAlbum(item.albumId, item.id, item.dateAdded)
+                            }
                         } catch (_: Exception) {}
                     }
                 }
-                backup
+                activeBackup to deletedBackup
             }
 
-            _mediaList.value = mediaListToSet
-            saveCatalogJsonBackup(mediaListToSet)
+            // Load persisted custom albums
+            val customAlbums = loadCustomAlbums(isDecoy)
+            _albums.value = getDefaultAlbums(isDecoy) + customAlbums
 
+            _mediaList.value = mediaListToSet
+            _recentlyDeletedList.value = deletedListToSet
+            persistJsonSnapshots()
         } catch (e: Exception) {
             DebugLogger.e("VaultRepo", "Error opening/loading catalog", e)
             val backup = loadCatalogJsonBackup()
-            if (backup.isNotEmpty()) {
-                _mediaList.value = backup
-            }
+            _mediaList.value = backup.filter { it.deletedAt == null }
+            _recentlyDeletedList.value = backup.filter { it.deletedAt != null }
+            _albums.value = getDefaultAlbums(isDecoy) + loadAlbumsJsonBackup(isDecoy)
         } finally {
             if (passphrase != null) {
                 SecureMemory.wipe(passphrase)
             }
         }
 
-        if (_albums.value.isEmpty()) {
-            _albums.value = getDefaultAlbums(isDecoy)
-        }
         refreshAlbumCounts()
+    }
+
+    private fun migrateLegacyTopLevelPrimaryIfNeeded(primaryDir: File) {
+        val legacyBlobs = File(context.noBackupFilesDir, "blobs")
+        val legacyCatalog = File(context.noBackupFilesDir, "catalog.json")
+        val legacyDb = File(context.noBackupFilesDir, "database")
+        val targetBlobs = File(primaryDir, VaultContainerManager.BLOBS_DIR_NAME)
+        val targetCatalog = File(primaryDir, "catalog.json")
+
+        val hasLegacy = (legacyBlobs.exists() && (legacyBlobs.list()?.isNotEmpty() == true)) || legacyCatalog.exists()
+        val targetEmpty = !targetCatalog.exists() && (targetBlobs.list()?.isEmpty() != false)
+
+        if (hasLegacy && targetEmpty) {
+            DebugLogger.i("VaultRepo", "Migrating legacy top-level vault files into isolated vault_0")
+            try {
+                if (legacyBlobs.exists()) {
+                    legacyBlobs.copyRecursively(targetBlobs, overwrite = false)
+                    legacyBlobs.deleteRecursively()
+                }
+                if (legacyCatalog.exists()) {
+                    legacyCatalog.copyTo(targetCatalog, overwrite = false)
+                    legacyCatalog.delete()
+                }
+                if (legacyDb.exists()) {
+                    val targetDb = File(primaryDir, VaultContainerManager.DB_DIR_NAME)
+                    legacyDb.copyRecursively(targetDb, overwrite = false)
+                    legacyDb.deleteRecursively()
+                }
+                val legacySnap = File(context.noBackupFilesDir, "snapshots")
+                if (legacySnap.exists()) {
+                    val targetSnap = File(primaryDir, "snapshots")
+                    legacySnap.copyRecursively(targetSnap, overwrite = false)
+                    legacySnap.deleteRecursively()
+                }
+            } catch (e: Exception) {
+                DebugLogger.w("VaultRepo", "Legacy migration partial error: ${e.message}")
+            }
+        }
+    }
+
+    private fun loadCustomAlbums(isDecoy: Boolean): List<Album> {
+        val dbAlbums = try {
+            catalogDb?.getAlbums()?.map { rec ->
+                Album(
+                    id = rec.id,
+                    name = rec.name,
+                    createdAt = rec.createdAt,
+                    coverMediaId = rec.coverMediaId,
+                    isSystem = false,
+                    isDecoy = isDecoy
+                )
+            } ?: emptyList()
+        } catch (_: Exception) {
+            emptyList()
+        }
+
+        if (dbAlbums.isNotEmpty()) return dbAlbums
+
+        val jsonAlbums = loadAlbumsJsonBackup(isDecoy)
+        if (jsonAlbums.isNotEmpty() && catalogDb != null) {
+            for (alb in jsonAlbums) {
+                try {
+                    catalogDb?.insertAlbum(AlbumRecord(alb.id, alb.name, alb.createdAt, alb.coverMediaId))
+                } catch (_: Exception) {}
+            }
+        }
+        return jsonAlbums
+    }
+
+    private fun persistJsonSnapshots() {
+        saveCatalogJsonBackup(_mediaList.value + _recentlyDeletedList.value)
+        saveAlbumsJsonBackup(_albums.value.filter { !it.isSystem })
     }
 
     private fun saveCatalogJsonBackup(list: List<EncryptedMedia>) {
         try {
-            val file = File(context.noBackupFilesDir, "catalog.json")
-            val tempFile = File(context.noBackupFilesDir, "catalog.json.tmp")
+            val file = File(activeVaultDir, "catalog.json")
+            val tempFile = File(activeVaultDir, "catalog.json.tmp")
             val array = JSONArray()
             for (item in list) {
                 array.put(item.toJson())
@@ -189,7 +361,7 @@ class VaultRepository(private val context: Context) {
 
     private fun loadCatalogJsonBackup(): List<EncryptedMedia> {
         try {
-            val file = File(context.noBackupFilesDir, "catalog.json")
+            val file = File(activeVaultDir, "catalog.json")
             if (!file.exists()) return emptyList()
             val text = file.readText(Charsets.UTF_8)
             val array = JSONArray(text)
@@ -197,7 +369,6 @@ class VaultRepository(private val context: Context) {
             for (i in 0 until array.length()) {
                 list.add(EncryptedMedia.fromJson(array.getJSONObject(i)))
             }
-            DebugLogger.i("VaultRepo", "Loaded ${list.size} media from catalog JSON backup")
             return list
         } catch (e: Exception) {
             DebugLogger.e("VaultRepo", "Failed to load catalog JSON backup", e)
@@ -205,15 +376,89 @@ class VaultRepository(private val context: Context) {
         }
     }
 
+    private fun saveAlbumsJsonBackup(customAlbums: List<Album>) {
+        try {
+            val file = File(activeVaultDir, "albums.json")
+            val tempFile = File(activeVaultDir, "albums.json.tmp")
+            val array = JSONArray()
+            for (alb in customAlbums) {
+                array.put(
+                    JSONObject().apply {
+                        put("id", alb.id)
+                        put("name", alb.name)
+                        put("createdAt", alb.createdAt)
+                        if (alb.coverMediaId != null) put("coverMediaId", alb.coverMediaId)
+                    }
+                )
+            }
+            tempFile.writeText(array.toString(), Charsets.UTF_8)
+            if (!tempFile.renameTo(file)) {
+                tempFile.copyTo(file, overwrite = true)
+                tempFile.delete()
+            }
+        } catch (e: Exception) {
+            DebugLogger.e("VaultRepo", "Failed to save albums JSON backup", e)
+        }
+    }
+
+    private fun loadAlbumsJsonBackup(isDecoy: Boolean): List<Album> {
+        try {
+            val file = File(activeVaultDir, "albums.json")
+            if (!file.exists()) return emptyList()
+            val array = JSONArray(file.readText(Charsets.UTF_8))
+            val list = mutableListOf<Album>()
+            for (i in 0 until array.length()) {
+                val obj = array.getJSONObject(i)
+                list.add(
+                    Album(
+                        id = obj.getString("id"),
+                        name = obj.getString("name"),
+                        createdAt = obj.optLong("createdAt", obj.optLong("createdDate", System.currentTimeMillis())),
+                        coverMediaId = if (obj.has("coverMediaId")) obj.getString("coverMediaId") else null,
+                        isSystem = false,
+                        isDecoy = isDecoy
+                    )
+                )
+            }
+            return list
+        } catch (_: Exception) {
+            return emptyList()
+        }
+    }
+
     private fun getDefaultAlbums(isDecoy: Boolean): List<Album> {
         return listOf(
             Album(id = EncryptedMedia.DEFAULT_ALBUM_ID, name = "All Media", isSystem = true, isDecoy = isDecoy),
-            Album(id = EncryptedMedia.FAVORITES_ALBUM_ID, name = "Favorites", isSystem = true, isDecoy = isDecoy)
+            Album(id = EncryptedMedia.FAVORITES_ALBUM_ID, name = "Favorites", isSystem = true, isDecoy = isDecoy),
+            Album(id = EncryptedMedia.TRASH_ALBUM_ID, name = "Recently Deleted", isSystem = true, isDecoy = isDecoy)
         )
     }
 
     /**
-     * Imports an image using StreamingContainerV2 segmented AEAD into the sharded BlobStore.
+     * Derives or allocates a per-file 256-bit key for [mediaId].
+     */
+    private fun acquireFileKey(mediaId: String, allowGenerateIfMissing: Boolean): ByteArray? {
+        val material = VaultSessionManager.keyMaterial
+        return if (material != null && material.isAlive) {
+            material.withBlobWrapKey { wrapKey ->
+                KeyHierarchy.deriveFileKey(wrapKey, mediaId)
+            }
+        } else if (allowGenerateIfMissing) {
+            KeyHierarchy.generateFileKey().also { perFileKeys[mediaId] = it }
+        } else {
+            perFileKeys[mediaId]
+        }
+    }
+
+    private fun releaseTemporaryKey(fileKey: ByteArray) {
+        val material = VaultSessionManager.keyMaterial
+        if (material != null && material.isAlive) {
+            java.util.Arrays.fill(fileKey, 0.toByte())
+        }
+    }
+
+    /**
+     * Imports an image using StreamingContainerV2 segmented AEAD into the active vault's BlobStore.
      */
     suspend fun importImage(
         inputStream: InputStream,
@@ -221,16 +466,11 @@ class VaultRepository(private val context: Context) {
         albumId: String = EncryptedMedia.DEFAULT_ALBUM_ID
     ): EncryptedMedia? = withContext(Dispatchers.IO) {
         val isDecoy = VaultSession.isDecoyMode.value
-        DebugLogger.d("VaultRepo", "importImage called: mime=$originalMimeType, album=$albumId, isDecoy=$isDecoy")
-
         val mediaId = UUID.randomUUID().toString()
         val blobId = UUID.randomUUID().toString().replace("-", "")
 
-        // Read bytes in memory for initial thumbnail & dimensions
         val rawImageBytes = try {
-            val bytes = inputStream.readBytes()
-            DebugLogger.d("VaultRepo", "Read ${bytes.size} raw bytes from stream for mediaId=$mediaId")
-            bytes
+            inputStream.readBytes()
         } catch (t: Throwable) {
             DebugLogger.e("VaultRepo", "Error reading bytes from inputStream for mediaId=$mediaId", t)
             throw t
@@ -245,84 +485,215 @@ class VaultRepository(private val context: Context) {
         BitmapFactory.decodeByteArray(rawImageBytes, 0, rawImageBytes.size, options)
         val width = options.outWidth
         val height = options.outHeight
-        DebugLogger.d("VaultRepo", "Decoded image bounds: ${width}x${height}, outMimeType=${options.outMimeType}")
 
-        // Generate scaled thumbnail
         val thumbOptions = BitmapFactory.Options().apply {
             inSampleSize = calculateInSampleSize(options, 360, 360)
         }
         var thumbBitmap = BitmapFactory.decodeByteArray(rawImageBytes, 0, rawImageBytes.size, thumbOptions)
         if (thumbBitmap == null) {
-            DebugLogger.w("VaultRepo", "BitmapFactory failed to decode thumbnail, creating fallback 360x360 placeholder")
-            thumbBitmap = Bitmap.createBitmap(360, 360, Bitmap.Config.ARGB_8888).apply {
-                val canvas = android.graphics.Canvas(this)
-                val paint = android.graphics.Paint().apply {
-                    color = android.graphics.Color.parseColor("#191D24")
-                }
-                canvas.drawRect(0f, 0f, 360f, 360f, paint)
-            }
-        } else {
-            DebugLogger.d("VaultRepo", "Thumbnail generated: ${thumbBitmap.width}x${thumbBitmap.height}")
+            thumbBitmap = createFallbackThumbnailBitmap()
         }
         thumbnailCache.put(mediaId, thumbBitmap)
 
-        // Derive deterministic per-file key from session's blobWrapKey and mediaId
-        val material = VaultSessionManager.keyMaterial
-        val isDeterministic = material != null && material.isAlive
-        DebugLogger.d("VaultRepo", "Key material status: material!=null=${material != null}, isAlive=${material?.isAlive}, isDeterministic=$isDeterministic")
-
-        val fileKey = if (isDeterministic) {
-            material!!.withBlobWrapKey { wrapKey ->
-                KeyHierarchy.deriveFileKey(wrapKey, mediaId)
-            }
-        } else {
-            KeyHierarchy.generateFileKey().also { perFileKeys[mediaId] = it }
-        }
-
-        // Encrypt with StreamingContainerV2 into BlobStore with atomic rename
+        val fileKey = acquireFileKey(mediaId, allowGenerateIfMissing = true)!!
         val byteIn = ByteArrayInputStream(rawImageBytes)
-        val writtenFile = try {
+        val writtenSize = rawImageBytes.size.toLong()
+        try {
             blobStore.writeBlob(
                 blobId = blobId,
                 sourceStream = byteIn,
                 fileKey = fileKey,
                 mediaId = mediaId
             )
-        } catch (t: Throwable) {
-            DebugLogger.e("VaultRepo", "blobStore.writeBlob failed for blobId=$blobId", t)
-            throw t
         } finally {
-            if (isDeterministic) {
-                java.util.Arrays.fill(fileKey, 0.toByte())
-            }
+            releaseTemporaryKey(fileKey)
+            SecureMemory.wipe(rawImageBytes)
         }
-        DebugLogger.d("VaultRepo", "Blob encrypted & written to: ${writtenFile.absolutePath}, sizeOnDisk=${writtenFile.length()}")
-        SecureMemory.wipe(rawImageBytes)
 
+        val now = System.currentTimeMillis()
         val item = EncryptedMedia(
             id = mediaId,
             blobFileName = blobId,
-            dateAdded = System.currentTimeMillis(),
-            originalDate = System.currentTimeMillis(),
+            dateAdded = now,
+            originalDate = now,
             width = width,
             height = height,
-            sizeBytes = rawImageBytes.size.toLong(),
+            sizeBytes = writtenSize,
             mimeType = originalMimeType,
             albumId = albumId,
-            isDecoy = isDecoy
+            isDecoy = isDecoy,
+            durationMs = 0L
         )
 
-        // Persist to CatalogDatabase
+        persistImportedMedia(item, thumbBitmap)
+        item
+    }
+
+    /**
+     * Imports a video stream from a SAF/PhotoPicker [uri] using O(1) streaming encryption.
+     * Never loads the full video into RAM or writes temporary plaintext video copies.
+     */
+    suspend fun importVideoFromUri(
+        uri: Uri,
+        inputStream: InputStream,
+        originalMimeType: String = "video/mp4",
+        albumId: String = EncryptedMedia.DEFAULT_ALBUM_ID
+    ): EncryptedMedia? = withContext(Dispatchers.IO) {
+        val retriever = MediaMetadataRetriever()
+        var width = 0
+        var height = 0
+        var durationMs = 0L
+        var frameBmp: Bitmap? = null
+
+        try {
+            retriever.setDataSource(context, uri)
+            width = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0
+            height = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 0
+            durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+            frameBmp = retriever.getFrameAtTime(0, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+        } catch (e: Exception) {
+            DebugLogger.w("VaultRepo", "MediaMetadataRetriever failed on video uri: ${e.message}")
+        } finally {
+            try {
+                retriever.release()
+            } catch (_: Exception) {}
+        }
+
+        importVideoStreamInternal(
+            inputStream = inputStream,
+            mimeType = originalMimeType,
+            width = width,
+            height = height,
+            durationMs = durationMs,
+            rawThumb = frameBmp,
+            albumId = albumId
+        )
+    }
+
+    /**
+     * Imports a freshly captured video from a private camera temporary file,
+     * encrypts it with constant memory, and securely deletes the temporary file.
+     */
+    suspend fun importCapturedVideoFile(
+        tempVideoFile: File,
+        mimeType: String = "video/mp4",
+        albumId: String = EncryptedMedia.DEFAULT_ALBUM_ID
+    ): EncryptedMedia? = withContext(Dispatchers.IO) {
+        if (!tempVideoFile.exists() || tempVideoFile.length() == 0L) return@withContext null
+
+        val retriever = MediaMetadataRetriever()
+        var width = 0
+        var height = 0
+        var durationMs = 0L
+        var frameBmp: Bitmap? = null
+
+        try {
+            retriever.setDataSource(tempVideoFile.absolutePath)
+            width = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0
+            height = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 0
+            durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+            frameBmp = retriever.getFrameAtTime(0, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+        } catch (e: Exception) {
+            DebugLogger.w("VaultRepo", "Retriever failed on captured video file: ${e.message}")
+        } finally {
+            try {
+                retriever.release()
+            } catch (_: Exception) {}
+        }
+
+        try {
+            FileInputStream(tempVideoFile).use { stream ->
+                importVideoStreamInternal(
+                    inputStream = stream,
+                    mimeType = mimeType,
+                    width = width,
+                    height = height,
+                    durationMs = durationMs,
+                    rawThumb = frameBmp,
+                    albumId = albumId
+                )
+            }
+        } finally {
+            if (tempVideoFile.exists()) {
+                tempVideoFile.delete()
+            }
+        }
+    }
+
+    private fun importVideoStreamInternal(
+        inputStream: InputStream,
+        mimeType: String,
+        width: Int,
+        height: Int,
+        durationMs: Long,
+        rawThumb: Bitmap?,
+        albumId: String
+    ): EncryptedMedia? {
+        val isDecoy = VaultSession.isDecoyMode.value
+        val mediaId = UUID.randomUUID().toString()
+        val blobId = UUID.randomUUID().toString().replace("-", "")
+
+        val scaledThumb = if (rawThumb != null) {
+            val scale = minOf(360f / maxOf(1, rawThumb.width), 360f / maxOf(1, rawThumb.height), 1f)
+            val tw = maxOf(1, (rawThumb.width * scale).toInt())
+            val th = maxOf(1, (rawThumb.height * scale).toInt())
+            val scaled = Bitmap.createScaledBitmap(rawThumb, tw, th, true)
+            if (scaled !== rawThumb) rawThumb.recycle()
+            scaled
+        } else {
+            createFallbackThumbnailBitmap()
+        }
+        thumbnailCache.put(mediaId, scaledThumb)
+
+        val fileKey = acquireFileKey(mediaId, allowGenerateIfMissing = true)!!
+        val plaintextBytesWritten: Long = try {
+            val (_, count) = blobStore.writeBlobWithByteCount(
+                blobId = blobId,
+                sourceStream = inputStream,
+                fileKey = fileKey,
+                mediaId = mediaId
+            )
+            count
+        } finally {
+            releaseTemporaryKey(fileKey)
+        }
+
+        if (plaintextBytesWritten == 0L) {
+            blobStore.cryptoErase(blobId, null)
+            thumbnailCache.remove(mediaId)
+            return null
+        }
+
+        val now = System.currentTimeMillis()
+        val item = EncryptedMedia(
+            id = mediaId,
+            blobFileName = blobId,
+            dateAdded = now,
+            originalDate = now,
+            width = width,
+            height = height,
+            sizeBytes = plaintextBytesWritten,
+            mimeType = mimeType,
+            albumId = albumId,
+            isDecoy = isDecoy,
+            durationMs = durationMs
+        )
+
+        persistImportedMedia(item, scaledThumb)
+        return item
+    }
+
+    private fun persistImportedMedia(item: EncryptedMedia, thumbBitmap: Bitmap) {
         try {
             catalogDb?.insertMedia(
                 MediaRecord(
-                    id = mediaId,
-                    blobId = blobId,
-                    type = if (originalMimeType.startsWith("video")) "VIDEO" else "IMAGE",
-                    mime = originalMimeType,
-                    width = width,
-                    height = height,
-                    durationMs = 0L,
+                    id = item.id,
+                    blobId = item.blobFileName,
+                    type = if (item.isVideo) "VIDEO" else "IMAGE",
+                    mime = item.mimeType,
+                    width = item.width,
+                    height = item.height,
+                    durationMs = item.durationMs,
                     takenAt = item.originalDate,
                     addedAt = item.dateAdded,
                     sizeBytes = item.sizeBytes,
@@ -331,25 +702,34 @@ class VaultRepository(private val context: Context) {
                 )
             )
 
-            // Cache scaled thumbnail in database for fast instant grid rendering
+            if (item.albumId != EncryptedMedia.DEFAULT_ALBUM_ID && item.albumId != EncryptedMedia.TRASH_ALBUM_ID) {
+                catalogDb?.addMediaToAlbum(item.albumId, item.id, item.dateAdded)
+            }
+
             try {
                 val thumbBaos = ByteArrayOutputStream()
-                thumbBitmap.compress(Bitmap.CompressFormat.JPEG, 80, thumbBaos)
+                thumbBitmap.compress(Bitmap.CompressFormat.JPEG, 82, thumbBaos)
                 catalogDb?.insertThumbnail(
-                    ThumbnailRecord(mediaId, thumbBaos.toByteArray(), "image/jpeg")
+                    ThumbnailRecord(item.id, thumbBaos.toByteArray(), "image/jpeg")
                 )
             } catch (_: Exception) {}
-
-            DebugLogger.i("VaultRepo", "Persisted media $mediaId to CatalogDatabase")
         } catch (e: Exception) {
             DebugLogger.e("VaultRepo", "Failed to insert media into catalogDb", e)
         }
 
         _mediaList.value = listOf(item) + _mediaList.value
-        saveCatalogJsonBackup(_mediaList.value)
+        persistJsonSnapshots()
         refreshAlbumCounts()
-        DebugLogger.i("VaultRepo", "Successfully imported media item id=${item.id}, new _mediaList size=${_mediaList.value.size}")
-        item
+    }
+
+    private fun createFallbackThumbnailBitmap(): Bitmap {
+        return Bitmap.createBitmap(360, 360, Bitmap.Config.ARGB_8888).apply {
+            val canvas = android.graphics.Canvas(this)
+            val paint = android.graphics.Paint().apply {
+                color = android.graphics.Color.parseColor("#141716")
+            }
+            canvas.drawRect(0f, 0f, 360f, 360f, paint)
+        }
     }
 
     /**
@@ -358,7 +738,6 @@ class VaultRepository(private val context: Context) {
     suspend fun getThumbnail(media: EncryptedMedia): Bitmap? = withContext(Dispatchers.IO) {
         thumbnailCache.get(media.id)?.let { return@withContext it }
 
-        // 1. Try reading pre-generated micro-thumbnail from CatalogDatabase
         try {
             val record = catalogDb?.getThumbnail(media.id)
             if (record != null && record.thumbnailBytes.isNotEmpty()) {
@@ -370,7 +749,11 @@ class VaultRepository(private val context: Context) {
             }
         } catch (_: Exception) {}
 
-        // 2. Fallback: decrypt full payload
+        if (media.isVideo) {
+            // Avoid reading giant videos just for missing DB thumbnails; return darkroom fallback
+            return@withContext createFallbackThumbnailBitmap()
+        }
+
         val payload = getFullMedia(media) ?: return@withContext null
         try {
             val boundsOptions = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -381,10 +764,9 @@ class VaultRepository(private val context: Context) {
             val bitmap = BitmapFactory.decodeByteArray(payload.fullImageBytes, 0, payload.fullImageBytes.size, opts)
             if (bitmap != null) {
                 thumbnailCache.put(media.id, bitmap)
-                // Cache thumbnail in DB for instant access next time
                 try {
                     val baos = ByteArrayOutputStream()
-                    bitmap.compress(Bitmap.CompressFormat.JPEG, 80, baos)
+                    bitmap.compress(Bitmap.CompressFormat.JPEG, 82, baos)
                     catalogDb?.insertThumbnail(ThumbnailRecord(media.id, baos.toByteArray(), "image/jpeg"))
                 } catch (_: Exception) {}
             }
@@ -398,29 +780,44 @@ class VaultRepository(private val context: Context) {
     }
 
     /**
-     * Decrypts the full payload in RAM using StreamingContainerV2.
-     * Accurately reads exactly [media.sizeBytes] to avoid any trailing bucket padding bytes.
+     * Creates a random-access [EncryptedMediaDataSource] for encrypted streaming video playback.
      */
-    suspend fun getFullMedia(media: EncryptedMedia): DecryptedPayload? = withContext(Dispatchers.IO) {
-        val material = VaultSessionManager.keyMaterial
-        val isDeterministic = material != null && material.isAlive
-        DebugLogger.d("VaultRepo", "getFullMedia: mediaId=${media.id}, blobId=${media.blobFileName}, isDeterministic=$isDeterministic")
-
-        val fileKey = if (isDeterministic) {
-            material!!.withBlobWrapKey { wrapKey ->
-                KeyHierarchy.deriveFileKey(wrapKey, media.id)
-            }
-        } else {
-            perFileKeys[media.id] ?: run {
-                DebugLogger.e("VaultRepo", "getFullMedia: No file key for mediaId=${media.id}")
+    suspend fun createEncryptedMediaDataSource(media: EncryptedMedia): EncryptedMediaDataSource? =
+        withContext(Dispatchers.IO) {
+            val fileKey = acquireFileKey(media.id, allowGenerateIfMissing = false) ?: return@withContext null
+            val blobFile = blobStore.resolveBlobFile(media.blobFileName)
+            if (!blobFile.exists()) {
+                releaseTemporaryKey(fileKey)
                 return@withContext null
             }
+            try {
+                EncryptedMediaDataSource(
+                    blobFile = blobFile,
+                    fileKey = fileKey,
+                    mediaId = media.id,
+                    exactSizeBytes = media.sizeBytes
+                )
+            } catch (e: Exception) {
+                DebugLogger.e("VaultRepo", "Failed to open EncryptedMediaDataSource for ${media.id}", e)
+                null
+            } finally {
+                releaseTemporaryKey(fileKey)
+            }
+        }
+
+    /**
+     * Decrypts an image payload entirely in RAM using StreamingContainerV2.
+     */
+    suspend fun getFullMedia(media: EncryptedMedia): DecryptedPayload? = withContext(Dispatchers.IO) {
+        val fileKey = acquireFileKey(media.id, allowGenerateIfMissing = false) ?: run {
+            DebugLogger.e("VaultRepo", "getFullMedia: No file key for mediaId=${media.id}")
+            return@withContext null
         }
 
         val blobFile = blobStore.resolveBlobFile(media.blobFileName)
         if (!blobFile.exists()) {
             DebugLogger.e("VaultRepo", "getFullMedia: Blob file does not exist: ${blobFile.absolutePath}")
-            if (isDeterministic) java.util.Arrays.fill(fileKey, 0.toByte())
+            releaseTemporaryKey(fileKey)
             return@withContext null
         }
 
@@ -434,7 +831,6 @@ class VaultRepository(private val context: Context) {
                 }
             }
             val allDecrypted = baos.toByteArray()
-            DebugLogger.d("VaultRepo", "getFullMedia: Decrypted ${allDecrypted.size} bytes from blob (expected sizeBytes=${media.sizeBytes})")
             val payloadBytes = if (media.sizeBytes in 1 until allDecrypted.size.toLong()) {
                 allDecrypted.copyOfRange(0, media.sizeBytes.toInt())
             } else {
@@ -445,35 +841,105 @@ class VaultRepository(private val context: Context) {
             DebugLogger.e("VaultRepo", "getFullMedia: Exception decrypting media ${media.id}", e)
             null
         } finally {
-            if (isDeterministic) {
-                java.util.Arrays.fill(fileKey, 0.toByte())
+            releaseTemporaryKey(fileKey)
+        }
+    }
+
+    /**
+     * Exports a decrypted copy to a user-selected SAF Uri, stripping EXIF/GPS/IPTC by default.
+     */
+    suspend fun exportMedia(
+        media: EncryptedMedia,
+        destinationUri: Uri,
+        stripExif: Boolean = true
+    ): Boolean = withContext(Dispatchers.IO) {
+        if (media.isVideo) {
+            val fileKey = acquireFileKey(media.id, allowGenerateIfMissing = false) ?: return@withContext false
+            try {
+                context.contentResolver.openOutputStream(destinationUri)?.use { outStream ->
+                    blobStore.openDecryptingStream(media.blobFileName, fileKey, media.id).use { decIn ->
+                        val buffer = ByteArray(32768)
+                        var remaining = media.sizeBytes
+                        while (remaining > 0) {
+                            val toRead = minOf(remaining, buffer.size.toLong()).toInt()
+                            val n = decIn.read(buffer, 0, toRead)
+                            if (n == -1) break
+                            outStream.write(buffer, 0, n)
+                            remaining -= n
+                        }
+                        outStream.flush()
+                    }
+                }
+                true
+            } catch (e: Exception) {
+                DebugLogger.e("VaultRepo", "Video export failed", e)
+                false
+            } finally {
+                releaseTemporaryKey(fileKey)
+            }
+        } else {
+            val payload = getFullMedia(media) ?: return@withContext false
+            val bytesToWrite = if (stripExif) {
+                ExifStripper.stripMetadata(payload.fullImageBytes, media.mimeType)
+            } else {
+                payload.fullImageBytes
+            }
+            try {
+                context.contentResolver.openOutputStream(destinationUri)?.use { outputStream ->
+                    outputStream.write(bytesToWrite)
+                    outputStream.flush()
+                }
+                true
+            } catch (e: Exception) {
+                false
+            } finally {
+                SecureMemory.wipe(payload.fullImageBytes)
+                if (bytesToWrite !== payload.fullImageBytes) {
+                    SecureMemory.wipe(bytesToWrite)
+                }
             }
         }
     }
 
     /**
-     * Exports a decrypted copy of an encrypted photo to a user-selected SAF Uri.
+     * Soft-deletes media by moving it to Recently Deleted with a 30-day tombstone retention.
      */
-    suspend fun exportMedia(media: EncryptedMedia, destinationUri: Uri): Boolean = withContext(Dispatchers.IO) {
-        val payload = getFullMedia(media) ?: return@withContext false
+    suspend fun softDeleteMedia(media: EncryptedMedia) = withContext(Dispatchers.IO) {
+        val deletedAt = System.currentTimeMillis()
         try {
-            context.contentResolver.openOutputStream(destinationUri)?.use { outputStream ->
-                outputStream.write(payload.fullImageBytes)
-                outputStream.flush()
-            }
-            true
+            catalogDb?.markDeleted(media.id, deletedAt)
         } catch (e: Exception) {
-            false
-        } finally {
-            SecureMemory.wipe(payload.fullImageBytes)
+            DebugLogger.e("VaultRepo", "Failed to mark deleted in catalogDb", e)
         }
+
+        val updated = media.copy(deletedAt = deletedAt, albumId = EncryptedMedia.TRASH_ALBUM_ID)
+        _mediaList.value = _mediaList.value.filter { it.id != media.id }
+        _recentlyDeletedList.value = listOf(updated) + _recentlyDeletedList.value.filter { it.id != media.id }
+        persistJsonSnapshots()
+        refreshAlbumCounts()
+    }
+
+    /**
+     * Restores media from Recently Deleted back to the active vault.
+     */
+    suspend fun restoreMedia(media: EncryptedMedia) = withContext(Dispatchers.IO) {
+        try {
+            catalogDb?.restoreMedia(media.id)
+        } catch (e: Exception) {
+            DebugLogger.e("VaultRepo", "Failed to restore media in catalogDb", e)
+        }
+
+        val restored = media.copy(deletedAt = null, albumId = EncryptedMedia.DEFAULT_ALBUM_ID)
+        _recentlyDeletedList.value = _recentlyDeletedList.value.filter { it.id != media.id }
+        _mediaList.value = listOf(restored) + _mediaList.value.filter { it.id != media.id }
+        persistJsonSnapshots()
+        refreshAlbumCounts()
     }
 
     /**
      * Crypto-erases media blob and destroys per-file encryption key record.
      */
-    suspend fun deleteMedia(media: EncryptedMedia) = withContext(Dispatchers.IO) {
-        // Crypto-erase: physical file removal + destruction of encryption key
+    suspend fun permanentlyDeleteMedia(media: EncryptedMedia) = withContext(Dispatchers.IO) {
         val key = perFileKeys.remove(media.id)
         blobStore.cryptoErase(media.blobFileName, key)
 
@@ -485,7 +951,31 @@ class VaultRepository(private val context: Context) {
 
         thumbnailCache.remove(media.id)
         _mediaList.value = _mediaList.value.filter { it.id != media.id }
-        saveCatalogJsonBackup(_mediaList.value)
+        _recentlyDeletedList.value = _recentlyDeletedList.value.filter { it.id != media.id }
+        persistJsonSnapshots()
+        refreshAlbumCounts()
+    }
+
+    suspend fun deleteMedia(media: EncryptedMedia) = withContext(Dispatchers.IO) {
+        if (media.deletedAt != null || media.albumId == EncryptedMedia.TRASH_ALBUM_ID) {
+            permanentlyDeleteMedia(media)
+        } else {
+            softDeleteMedia(media)
+        }
+    }
+
+    suspend fun emptyTrash() = withContext(Dispatchers.IO) {
+        val toErase = _recentlyDeletedList.value
+        for (item in toErase) {
+            val key = perFileKeys.remove(item.id)
+            blobStore.cryptoErase(item.blobFileName, key)
+            try {
+                catalogDb?.permanentlyDeleteMedia(item.id)
+            } catch (_: Exception) {}
+            thumbnailCache.remove(item.id)
+        }
+        _recentlyDeletedList.value = emptyList()
+        persistJsonSnapshots()
         refreshAlbumCounts()
     }
 
@@ -499,27 +989,40 @@ class VaultRepository(private val context: Context) {
         _mediaList.value = _mediaList.value.map {
             if (it.id == mediaId) it.copy(isFavorite = newFav) else it
         }
-        saveCatalogJsonBackup(_mediaList.value)
+        persistJsonSnapshots()
         refreshAlbumCounts()
     }
 
     suspend fun createAlbum(name: String): Album = withContext(Dispatchers.IO) {
         val isDecoy = VaultSession.isDecoyMode.value
+        val now = System.currentTimeMillis()
         val album = Album(
             id = UUID.randomUUID().toString(),
-            name = name,
+            name = name.trim(),
+            createdAt = now,
             isSystem = false,
             isDecoy = isDecoy
         )
+        try {
+            catalogDb?.insertAlbum(AlbumRecord(album.id, album.name, album.createdAt, null))
+        } catch (_: Exception) {}
+
         _albums.value = _albums.value + album
+        persistJsonSnapshots()
+        refreshAlbumCounts()
         album
     }
 
     suspend fun deleteAlbum(albumId: String) = withContext(Dispatchers.IO) {
+        try {
+            catalogDb?.deleteAlbum(albumId)
+        } catch (_: Exception) {}
+
         _albums.value = _albums.value.filter { it.id != albumId }
         _mediaList.value = _mediaList.value.map {
             if (it.albumId == albumId) it.copy(albumId = EncryptedMedia.DEFAULT_ALBUM_ID) else it
         }
+        persistJsonSnapshots()
         refreshAlbumCounts()
     }
 
@@ -531,19 +1034,73 @@ class VaultRepository(private val context: Context) {
         _mediaList.value = _mediaList.value.map {
             if (it.id == mediaId) it.copy(albumId = newAlbumId) else it
         }
-        saveCatalogJsonBackup(_mediaList.value)
+        persistJsonSnapshots()
         refreshAlbumCounts()
+    }
+
+    // --- Encrypted Backup & Restore (Phase 4) ---
+
+    suspend fun exportEncryptedBackupToUri(
+        destinationUri: Uri,
+        recoveryKeyFormatted: String
+    ): Result<Int> = withContext(Dispatchers.IO) {
+        val material = VaultSessionManager.keyMaterial
+            ?: return@withContext Result.failure(IllegalStateException("Vault is locked"))
+        val vmk = material.withVmk { it.clone() }
+        try {
+            val out = context.contentResolver.openOutputStream(destinationUri)
+                ?: return@withContext Result.failure(IllegalStateException("Cannot write backup destination"))
+            val count = out.use { stream ->
+                VaultBackupManager.exportEncryptedBackup(activeVaultDir, vmk, recoveryKeyFormatted, stream)
+            }
+            Result.success(count)
+        } catch (t: Throwable) {
+            DebugLogger.e("VaultRepo", "Backup export failed", t)
+            Result.failure(t)
+        } finally {
+            SecureMemory.wipe(vmk)
+        }
+    }
+
+    // --- Encrypted Intruder Log Access (Primary Vault Only) ---
+
+    suspend fun loadIntruderEvents(): List<IntruderLogManager.IntruderEvent> = withContext(Dispatchers.IO) {
+        if (VaultSession.isDecoyMode.value) return@withContext emptyList()
+        val material = VaultSessionManager.keyMaterial ?: return@withContext emptyList()
+        val key = material.withIntruderLogKey { it.clone() }
+        try {
+            IntruderLogManager.loadIntruderEvents(intruderSealDir, intruderEventsDir, key)
+        } catch (e: Exception) {
+            DebugLogger.e("VaultRepo", "Failed to load intruder events", e)
+            emptyList()
+        } finally {
+            SecureMemory.wipe(key)
+        }
+    }
+
+    suspend fun deleteIntruderEvent(eventId: String) = withContext(Dispatchers.IO) {
+        if (!VaultSession.isDecoyMode.value) {
+            IntruderLogManager.deleteEvent(intruderEventsDir, eventId)
+        }
+    }
+
+    suspend fun clearAllIntruderEvents() = withContext(Dispatchers.IO) {
+        if (!VaultSession.isDecoyMode.value) {
+            IntruderLogManager.clearAllEvents(intruderEventsDir)
+        }
     }
 
     private fun refreshAlbumCounts() {
         val allCount = _mediaList.value.size
         val favCount = _mediaList.value.count { it.isFavorite }
+        val trashCount = _recentlyDeletedList.value.size
         val countsByAlbum = _mediaList.value.groupingBy { it.albumId }.eachCount()
 
         _albums.value = _albums.value.map { album ->
             val count = when (album.id) {
                 EncryptedMedia.DEFAULT_ALBUM_ID -> allCount
                 EncryptedMedia.FAVORITES_ALBUM_ID -> favCount
+                EncryptedMedia.TRASH_ALBUM_ID -> trashCount
                 else -> countsByAlbum[album.id] ?: 0
             }
             album.copy(itemCount = count)
@@ -556,6 +1113,9 @@ class VaultRepository(private val context: Context) {
             SecureMemory.wipe(key)
         }
         perFileKeys.clear()
+        _mediaList.value = emptyList()
+        _recentlyDeletedList.value = emptyList()
+        _albums.value = emptyList()
         try {
             catalogDb?.close()
         } catch (_: Exception) {}

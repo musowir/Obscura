@@ -17,8 +17,13 @@ data class EncryptedMedia(
     val albumId: String = DEFAULT_ALBUM_ID,
     val isFavorite: Boolean = false,
     val cipherMode: String = "AES-256-GCM (AEAD)",
-    val isDecoy: Boolean = false
+    val isDecoy: Boolean = false,
+    val deletedAt: Long? = null,
+    val durationMs: Long = 0L
 ) {
+    val isVideo: Boolean
+        get() = mimeType.startsWith("video/", ignoreCase = true)
+
     companion object {
         const val DEFAULT_ALBUM_ID = "album_all"
         const val FAVORITES_ALBUM_ID = "album_favorites"
@@ -37,7 +42,9 @@ data class EncryptedMedia(
                 albumId = json.optString("albumId", DEFAULT_ALBUM_ID),
                 isFavorite = json.optBoolean("isFavorite", false),
                 cipherMode = json.optString("cipherMode", "AES-256-GCM (AEAD)"),
-                isDecoy = json.optBoolean("isDecoy", false)
+                isDecoy = json.optBoolean("isDecoy", false),
+                deletedAt = if (json.has("deletedAt") && !json.isNull("deletedAt")) json.getLong("deletedAt") else null,
+                durationMs = json.optLong("durationMs", 0L)
             )
         }
     }
@@ -56,6 +63,12 @@ data class EncryptedMedia(
             put("isFavorite", isFavorite)
             put("cipherMode", cipherMode)
             put("isDecoy", isDecoy)
+            if (deletedAt != null) {
+                put("deletedAt", deletedAt)
+            }
+            if (durationMs > 0L) {
+                put("durationMs", durationMs)
+            }
         }
     }
 }

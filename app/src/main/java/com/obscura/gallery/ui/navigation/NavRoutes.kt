@@ -8,9 +8,15 @@ sealed class Screen {
     object Gallery : Screen()
     object Albums : Screen()
     data class AlbumDetail(val album: Album) : Screen()
-    data class Viewer(val media: EncryptedMedia) : Screen()
+    data class Viewer(
+        val media: EncryptedMedia,
+        val sourceList: List<EncryptedMedia> = listOf(media)
+    ) : Screen()
     object Search : Screen()
     object Settings : Screen()
+    object Camera : Screen()
+    object IntruderLogs : Screen()
+    object BackupRestore : Screen()
 }
 
 enum class BottomTab {

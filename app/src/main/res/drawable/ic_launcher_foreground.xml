@@ -3,28 +3,24 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Outer Shield / Vault ring -->
+    <!-- Outer Lens Bezel -->
     <path
-        android:strokeColor="#FF00F0A0"
-        android:strokeWidth="3"
+        android:strokeColor="#FFA3D3CD"
+        android:strokeWidth="2.5"
         android:fillColor="#00000000"
         android:pathData="M54,24 A30,30 0 1,0 54,84 A30,30 0 1,0 54,24 Z" />
-    
-    <!-- Inner Lens Aperture Blades -->
-    <path
-        android:fillColor="#FF191D24"
-        android:strokeColor="#FF2A303D"
-        android:strokeWidth="1.5"
-        android:pathData="M54,34 L66,42 L62,56 L46,56 L42,42 Z" />
 
-    <!-- Center Core Dot (Secure Sensor) -->
+    <!-- Mechanical Aperture Blades -->
     <path
-        android:fillColor="#FF00F0A0"
-        android:pathData="M54,48 A6,6 0 1,0 54,60 A6,6 0 1,0 54,48 Z" />
-
-    <!-- Specular Arc -->
-    <path
-        android:strokeColor="#33FFFFFF"
+        android:strokeColor="#FF5B7F7A"
         android:strokeWidth="2"
-        android:pathData="M38,32 A26,26 0 0,1 70,32" />
+        android:fillColor="#00000000"
+        android:pathData="M54,24 L68,46 M79,39 L58,64 M79,69 L46,66 M54,84 L40,62 M29,69 L50,44 M29,39 L62,42" />
+
+    <!-- Center Pupil -->
+    <path
+        android:strokeColor="#FFA3D3CD"
+        android:strokeWidth="2"
+        android:fillColor="#FF0D0F0E"
+        android:pathData="M54,44 A10,10 0 1,0 54,64 A10,10 0 1,0 54,44 Z" />
 </vector>

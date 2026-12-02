@@ -57,11 +57,12 @@ Cryptographic primitives, key hierarchy, segmented containers, backup/restore, a
 - `ui/designsystem/`: Material 3 dynamic color tokens, oxidized teal (`#5B7F7A`) fallback palette, Light / Dark / True-Black (`#000000` OLED) themes, tabular numerals typography, aperture shapes, and reduced-motion-aware motion specs.
 - `ui/screens/`:
   - `lock/`: Biometric `CryptoObject` prompt, 9-blade Aperture Iris indicator, 6-digit keypad + alphanumeric passphrase toggle, lockout countdown, and `VaultKeyLostView`.
-  - `gallery/`: Pinch-to-zoom grid density (2–6 columns), date section headers, long-press selection, Move-on-import integration.
-  - `viewer/`: True-black horizontal pager, zoom/pan image view, streaming encrypted video player with scrub bar, swipe-down dismiss, metadata sheet, EXIF-stripped export.
+  - `gallery/`: Floating bottom toolbar navigation shell (`MainActivity`), pinch-to-zoom & toolbar grid density (`2–6` columns), quick filter chips, sort menu (`Newest`, `Oldest`, `Largest`), fast timeline date scrubber, long-press + drag-to-select, Move-on-import integration.
+  - `viewer/`: Gradient scrim HUD, true-black horizontal pager, interactive thumbnail filmstrip, slideshow mode, zoom/pan image view, streaming encrypted video player with scrub bar, swipe-down dismiss, editable private notes/tags (`MetadataSheet`), EXIF-stripped export.
+  - `editor/`: Private in-RAM photo editor (`PhotoEditorScreen`, `ImageEditEngine`) supporting crop aspect presets & handles, 90° rotate/flip, ColorMatrix brightness/contrast/saturation adjustments, and privacy censor redaction brush saved straight into encrypted containers without plaintext temp files.
   - `camera/`: Direct-to-vault Camera2 photo/video capture (`PrivateCameraScreen`).
-  - `albums/` & `search/`: Custom albums, Favorites, 30-day Recently Deleted manager, instant filtering.
-  - `settings/` & `security/`: Security diagnostics card, passcode change, decoy config, discreet launcher alias switcher, Break-In Log viewer, Recovery Backup & Restore.
+  - `albums/` & `search/`: Custom albums with rename, custom album cover selection, direct `+` import into album, multi-select actions, Favorites, 30-day Recently Deleted manager, and instant filtering across private notes, `#tags`, dimensions, orientation, and format.
+  - `settings/` & `security/`: Material 3 grouped inset containers, security diagnostics card, passcode change, decoy config, discreet launcher alias switcher, Break-In Log viewer, Recovery Backup & Restore.
 
 ### `util/`
 - `ExifStripper.kt`: Lossless removal of JPEG (`APP1`, `APP13`, `COM`) and PNG (`eXIf`, `tEXt`, `zTXt`, `iTXt`, `tIME`) metadata prior to export.

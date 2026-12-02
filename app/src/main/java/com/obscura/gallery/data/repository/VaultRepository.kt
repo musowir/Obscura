@@ -190,7 +190,9 @@ class VaultRepository(private val context: Context) {
                     isFavorite = record.isFavorite,
                     isDecoy = isDecoy,
                     deletedAt = null,
-                    durationMs = record.durationMs
+                    durationMs = record.durationMs,
+                    tags = EncryptedMedia.parseTags(record.tags),
+                    notes = record.notes
                 )
             }
 
@@ -208,7 +210,9 @@ class VaultRepository(private val context: Context) {
                     isFavorite = record.isFavorite,
                     isDecoy = isDecoy,
                     deletedAt = record.deletedAt ?: System.currentTimeMillis(),
-                    durationMs = record.durationMs
+                    durationMs = record.durationMs,
+                    tags = EncryptedMedia.parseTags(record.tags),
+                    notes = record.notes
                 )
             }
 
@@ -235,7 +239,9 @@ class VaultRepository(private val context: Context) {
                                     addedAt = item.dateAdded,
                                     sizeBytes = item.sizeBytes,
                                     isFavorite = item.isFavorite,
-                                    deletedAt = item.deletedAt
+                                    deletedAt = item.deletedAt,
+                                    tags = EncryptedMedia.serializeTags(item.tags),
+                                    notes = item.notes
                                 )
                             )
                             if (item.albumId != EncryptedMedia.DEFAULT_ALBUM_ID && item.albumId != EncryptedMedia.TRASH_ALBUM_ID) {
@@ -744,8 +750,10 @@ class VaultRepository(private val context: Context) {
                     takenAt = item.originalDate,
                     addedAt = item.dateAdded,
                     sizeBytes = item.sizeBytes,
-                    isFavorite = false,
-                    deletedAt = null
+                    isFavorite = item.isFavorite,
+                    deletedAt = item.deletedAt,
+                    tags = EncryptedMedia.serializeTags(item.tags),
+                    notes = item.notes
                 )
             )
 
@@ -1075,7 +1083,11 @@ class VaultRepository(private val context: Context) {
 
     suspend fun moveMediaToAlbum(mediaId: String, newAlbumId: String) = withContext(Dispatchers.IO) {
         try {
-            catalogDb?.addMediaToAlbum(newAlbumId, mediaId)
+            if (newAlbumId == EncryptedMedia.DEFAULT_ALBUM_ID) {
+                catalogDb?.removeMediaFromAlbum(mediaId)
+            } else {
+                catalogDb?.addMediaToAlbum(newAlbumId, mediaId)
+            }
         } catch (_: Exception) {}
 
         _mediaList.value = _mediaList.value.map {
@@ -1083,6 +1095,157 @@ class VaultRepository(private val context: Context) {
         }
         persistJsonSnapshots()
         refreshAlbumCounts()
+    }
+
+    suspend fun removeMediaFromAlbum(mediaId: String) {
+        moveMediaToAlbum(mediaId, EncryptedMedia.DEFAULT_ALBUM_ID)
+    }
+
+    suspend fun renameAlbum(albumId: String, newName: String) = withContext(Dispatchers.IO) {
+        val trimmed = newName.trim()
+        if (trimmed.isEmpty()) return@withContext
+        try {
+            catalogDb?.renameAlbum(albumId, trimmed)
+        } catch (_: Exception) {}
+        _albums.value = _albums.value.map {
+            if (it.id == albumId) it.copy(name = trimmed) else it
+        }
+        persistJsonSnapshots()
+        refreshAlbumCounts()
+    }
+
+    suspend fun setAlbumCover(albumId: String, coverMediaId: String?) = withContext(Dispatchers.IO) {
+        try {
+            catalogDb?.setAlbumCover(albumId, coverMediaId)
+        } catch (_: Exception) {}
+        _albums.value = _albums.value.map {
+            if (it.id == albumId) it.copy(coverMediaId = coverMediaId) else it
+        }
+        persistJsonSnapshots()
+        refreshAlbumCounts()
+    }
+
+    suspend fun updateMediaAnnotation(
+        mediaId: String,
+        notes: String,
+        tags: List<String>
+    ) = withContext(Dispatchers.IO) {
+        val cleanNotes = notes.trim()
+        val cleanTags = tags.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        val serializedTags = EncryptedMedia.serializeTags(cleanTags)
+        try {
+            catalogDb?.updateMediaNotesAndTags(mediaId, cleanNotes, serializedTags)
+        } catch (_: Exception) {}
+
+        _mediaList.value = _mediaList.value.map {
+            if (it.id == mediaId) it.copy(notes = cleanNotes, tags = cleanTags) else it
+        }
+        persistJsonSnapshots()
+    }
+
+    /**
+     * Encrypts and stores edited image bytes entirely in memory (no plaintext written to disk).
+     */
+    suspend fun saveEditedImage(
+        original: EncryptedMedia,
+        editedJpegBytes: ByteArray,
+        replaceOriginal: Boolean
+    ): EncryptedMedia? = withContext(Dispatchers.IO) {
+        if (editedJpegBytes.isEmpty()) return@withContext null
+        val isDecoy = VaultSession.isDecoyMode.value
+        val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(editedJpegBytes, 0, editedJpegBytes.size, options)
+        val width = options.outWidth
+        val height = options.outHeight
+        val thumbOptions = BitmapFactory.Options().apply {
+            inSampleSize = calculateInSampleSize(options, 360, 360)
+        }
+        val thumbBitmap = BitmapFactory.decodeByteArray(editedJpegBytes, 0, editedJpegBytes.size, thumbOptions)
+            ?: createFallbackThumbnailBitmap()
+
+        val targetId = if (replaceOriginal) original.id else UUID.randomUUID().toString()
+        val newBlobId = UUID.randomUUID().toString().replace("-", "")
+        val fileKey = acquireFileKey(targetId, allowGenerateIfMissing = true) ?: return@withContext null
+
+        try {
+            blobStore.writeBlob(
+                blobId = newBlobId,
+                sourceStream = ByteArrayInputStream(editedJpegBytes),
+                fileKey = fileKey,
+                mediaId = targetId
+            )
+        } finally {
+            releaseTemporaryKey(fileKey)
+            SecureMemory.wipe(editedJpegBytes)
+        }
+
+        val writtenSize = editedJpegBytes.size.toLong()
+        thumbnailCache.put(targetId, thumbBitmap)
+
+        if (replaceOriginal) {
+            val updated = original.copy(
+                blobFileName = newBlobId,
+                width = width,
+                height = height,
+                sizeBytes = writtenSize,
+                mimeType = "image/jpeg"
+            )
+            try {
+                catalogDb?.insertMedia(
+                    MediaRecord(
+                        id = updated.id,
+                        blobId = updated.blobFileName,
+                        type = "IMAGE",
+                        mime = updated.mimeType,
+                        width = updated.width,
+                        height = updated.height,
+                        durationMs = 0L,
+                        takenAt = updated.originalDate,
+                        addedAt = updated.dateAdded,
+                        sizeBytes = updated.sizeBytes,
+                        isFavorite = updated.isFavorite,
+                        deletedAt = null,
+                        tags = EncryptedMedia.serializeTags(updated.tags),
+                        notes = updated.notes
+                    )
+                )
+                val thumbBaos = ByteArrayOutputStream()
+                thumbBitmap.compress(Bitmap.CompressFormat.JPEG, 82, thumbBaos)
+                catalogDb?.insertThumbnail(ThumbnailRecord(updated.id, thumbBaos.toByteArray(), "image/jpeg"))
+            } catch (e: Exception) {
+                DebugLogger.e("VaultRepo", "Failed updating replaced edited media", e)
+            }
+            // Securely erase the superseded encrypted blob after catalog metadata points to newBlobId
+            blobStore.cryptoErase(original.blobFileName, null)
+            _mediaList.value = _mediaList.value.map { if (it.id == original.id) updated else it }
+            persistJsonSnapshots()
+            refreshAlbumCounts()
+            return@withContext updated
+        } else {
+            val now = System.currentTimeMillis()
+            val copyItem = EncryptedMedia(
+                id = targetId,
+                blobFileName = newBlobId,
+                dateAdded = now,
+                originalDate = now,
+                width = width,
+                height = height,
+                sizeBytes = writtenSize,
+                mimeType = "image/jpeg",
+                albumId = if (original.albumId == EncryptedMedia.TRASH_ALBUM_ID) {
+                    EncryptedMedia.DEFAULT_ALBUM_ID
+                } else {
+                    original.albumId
+                },
+                isFavorite = false,
+                isDecoy = isDecoy,
+                durationMs = 0L,
+                tags = original.tags,
+                notes = original.notes
+            )
+            persistImportedMedia(copyItem, thumbBitmap)
+            return@withContext copyItem
+        }
     }
 
     // --- Encrypted Backup & Restore (Phase 4) ---

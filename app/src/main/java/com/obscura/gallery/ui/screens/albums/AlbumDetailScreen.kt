@@ -1,8 +1,12 @@
 package com.obscura.gallery.ui.screens.albums
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,26 +17,42 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.DriveFileMove
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteForever
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.FolderOff
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PhotoAlbum
 import androidx.compose.material.icons.filled.RestoreFromTrash
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -47,7 +67,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.obscura.gallery.data.model.Album
@@ -55,74 +78,186 @@ import com.obscura.gallery.data.model.EncryptedMedia
 import com.obscura.gallery.data.repository.VaultRepository
 import com.obscura.gallery.ui.components.EncryptedThumbnail
 import com.obscura.gallery.ui.designsystem.ControlShape
+import com.obscura.gallery.ui.designsystem.FunctionalFavoriteDark
 import com.obscura.gallery.ui.designsystem.PhotoTileShape
 import com.obscura.gallery.ui.designsystem.TabularFigures
 import kotlinx.coroutines.launch
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun AlbumDetailScreen(
     album: Album,
     repository: VaultRepository,
     onPhotoClick: (EncryptedMedia, List<EncryptedMedia>) -> Unit,
     onBack: () -> Unit,
+    onImportToAlbum: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val isTrash = album.id == EncryptedMedia.TRASH_ALBUM_ID
+    val albums by repository.albums.collectAsState()
+    val liveAlbum = albums.firstOrNull { it.id == album.id } ?: album
     val mediaList by repository.mediaList.collectAsState()
     val deletedList by repository.recentlyDeletedList.collectAsState()
     val scope = rememberCoroutineScope()
+    val haptic = LocalHapticFeedback.current
+
+    var selectedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    val isSelectionMode = selectedIds.isNotEmpty()
+    var showOverflowMenu by remember { mutableStateOf(false) }
+    var showRenameDialog by remember { mutableStateOf(false) }
+    var renameDraft by remember(liveAlbum.name) { mutableStateOf(liveAlbum.name) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var showEmptyTrashConfirm by remember { mutableStateOf(false) }
+    var showMoveAlbumDialog by remember { mutableStateOf(false) }
 
-    val albumMedia = remember(album.id, mediaList, deletedList) {
-        when (album.id) {
+    val albumMedia = remember(liveAlbum.id, mediaList, deletedList) {
+        when (liveAlbum.id) {
             EncryptedMedia.DEFAULT_ALBUM_ID -> mediaList
             EncryptedMedia.FAVORITES_ALBUM_ID -> mediaList.filter { it.isFavorite }
             EncryptedMedia.TRASH_ALBUM_ID -> deletedList
-            else -> mediaList.filter { it.albumId == album.id }
+            else -> mediaList.filter { it.albumId == liveAlbum.id }
         }
     }
 
-    Scaffold(
-        modifier = modifier.fillMaxSize(),
-        containerColor = MaterialTheme.colorScheme.background,
-        topBar = {
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                color = MaterialTheme.colorScheme.background
+    BackHandler(enabled = isSelectionMode) {
+        selectedIds = emptySet()
+    }
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .statusBarsPadding()
+            .navigationBarsPadding()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.weight(1f)
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 8.dp, vertical = 12.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                IconButton(
+                    onClick = {
+                        if (isSelectionMode) selectedIds = emptySet() else onBack()
+                    }
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(onClick = onBack) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = if (isSelectionMode) "Cancel selection" else "Back",
+                        tint = MaterialTheme.colorScheme.onBackground
+                    )
+                }
+                Spacer(modifier = Modifier.width(4.dp))
+                Column {
+                    Text(
+                        text = when {
+                            isSelectionMode -> "${selectedIds.size} selected"
+                            isTrash -> "Recently deleted"
+                            else -> liveAlbum.name
+                        },
+                        style = MaterialTheme.typography.titleLarge,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (!isSelectionMode) {
+                        Text(
+                            text = "${albumMedia.size} items",
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontFeatureSettings = TabularFigures
+                            ),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+
+            if (isSelectionMode) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (isTrash) {
+                        IconButton(onClick = {
+                            val targets = albumMedia.filter { it.id in selectedIds }
+                            scope.launch {
+                                targets.forEach { repository.restoreMedia(it) }
+                                selectedIds = emptySet()
+                            }
+                        }) {
                             Icon(
-                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                contentDescription = "Back",
-                                tint = MaterialTheme.colorScheme.onBackground
+                                imageVector = Icons.Default.RestoreFromTrash,
+                                contentDescription = "Restore selected",
+                                tint = MaterialTheme.colorScheme.primary
                             )
                         }
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Column {
-                            Text(
-                                text = if (isTrash) "Recently deleted" else album.name,
-                                style = MaterialTheme.typography.titleLarge,
-                                color = MaterialTheme.colorScheme.onBackground
+                        IconButton(onClick = {
+                            val targets = albumMedia.filter { it.id in selectedIds }
+                            scope.launch {
+                                targets.forEach { repository.permanentlyDeleteMedia(it) }
+                                selectedIds = emptySet()
+                            }
+                        }) {
+                            Icon(
+                                imageVector = Icons.Default.DeleteForever,
+                                contentDescription = "Delete forever",
+                                tint = MaterialTheme.colorScheme.error
                             )
-                            Text(
-                                text = "${albumMedia.size} items",
-                                style = MaterialTheme.typography.bodySmall.copy(
-                                    fontFeatureSettings = TabularFigures
-                                ),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                        }
+                    } else {
+                        IconButton(onClick = {
+                            val ids = selectedIds.toList()
+                            scope.launch {
+                                ids.forEach { repository.toggleFavorite(it) }
+                                selectedIds = emptySet()
+                            }
+                        }) {
+                            Icon(Icons.Default.Favorite, contentDescription = "Toggle favorite")
+                        }
+                        if (!liveAlbum.isSystem) {
+                            IconButton(onClick = {
+                                val ids = selectedIds.toList()
+                                scope.launch {
+                                    ids.forEach { repository.removeMediaFromAlbum(it) }
+                                    selectedIds = emptySet()
+                                }
+                            }) {
+                                Icon(Icons.Default.FolderOff, contentDescription = "Remove from album")
+                            }
+                        }
+                        IconButton(onClick = { showMoveAlbumDialog = true }) {
+                            Icon(Icons.AutoMirrored.Filled.DriveFileMove, contentDescription = "Move to album")
+                        }
+                        IconButton(onClick = {
+                            val targets = albumMedia.filter { it.id in selectedIds }
+                            scope.launch {
+                                targets.forEach { repository.softDeleteMedia(it) }
+                                selectedIds = emptySet()
+                            }
+                        }) {
+                            Icon(
+                                imageVector = Icons.Default.Delete,
+                                contentDescription = "Delete selected",
+                                tint = MaterialTheme.colorScheme.error
                             )
                         }
                     }
-
+                    TextButton(onClick = { selectedIds = emptySet() }) {
+                        Text("Done", fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            } else {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (!isTrash && liveAlbum.id != EncryptedMedia.FAVORITES_ALBUM_ID) {
+                        IconButton(onClick = { onImportToAlbum(liveAlbum.id) }) {
+                            Icon(
+                                imageVector = Icons.Default.Add,
+                                contentDescription = "Add photos to album"
+                            )
+                        }
+                    }
                     if (isTrash && albumMedia.isNotEmpty()) {
                         TextButton(onClick = { showEmptyTrashConfirm = true }) {
                             Text(
@@ -131,190 +266,336 @@ fun AlbumDetailScreen(
                                 fontWeight = FontWeight.SemiBold
                             )
                         }
-                    } else if (!album.isSystem) {
-                        IconButton(onClick = { showDeleteConfirm = true }) {
-                            Icon(
-                                imageVector = Icons.Default.Delete,
-                                contentDescription = "Delete album",
-                                tint = MaterialTheme.colorScheme.error
-                            )
+                    } else if (!liveAlbum.isSystem) {
+                        Box {
+                            IconButton(onClick = { showOverflowMenu = true }) {
+                                Icon(
+                                    imageVector = Icons.Default.MoreVert,
+                                    contentDescription = "Album options"
+                                )
+                            }
+                            DropdownMenu(
+                                expanded = showOverflowMenu,
+                                onDismissRequest = { showOverflowMenu = false }
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("Rename album") },
+                                    leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null) },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        renameDraft = liveAlbum.name
+                                        showRenameDialog = true
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Delete album", color = MaterialTheme.colorScheme.error) },
+                                    leadingIcon = {
+                                        Icon(
+                                            Icons.Default.Delete,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.error
+                                        )
+                                    },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        showDeleteConfirm = true
+                                    }
+                                )
+                            }
                         }
                     }
                 }
             }
         }
-    ) { innerPadding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-        ) {
-            if (isTrash && albumMedia.isNotEmpty()) {
-                Surface(
-                    shape = ControlShape,
-                    color = MaterialTheme.colorScheme.surfaceContainer,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 6.dp)
-                ) {
-                    Text(
-                        text = "Items remain here for 30 days before permanent erasure. Tap an item to restore or delete forever.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(12.dp)
-                    )
-                }
-            }
 
-            if (albumMedia.isEmpty()) {
-                Box(
-                    modifier = Modifier.fillMaxSize(),
-                    contentAlignment = Alignment.Center
+        if (isTrash && albumMedia.isNotEmpty()) {
+            Surface(
+                shape = ControlShape,
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 6.dp)
+            ) {
+                Text(
+                    text = "Items stay here for 30 days before permanent erasure. Tap to inspect or long-press to select multiple.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(12.dp)
+                )
+            }
+        }
+
+        if (albumMedia.isEmpty()) {
+            Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.padding(32.dp)
                 ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Icon(
-                            imageVector = if (isTrash) Icons.Default.DeleteForever else Icons.Default.PhotoAlbum,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(44.dp)
-                        )
-                        Spacer(modifier = Modifier.height(12.dp))
-                        Text(
-                            text = if (isTrash) "Recently deleted is empty" else "This album is empty",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                    Icon(
+                        imageVector = if (isTrash) Icons.Default.DeleteForever else Icons.Default.PhotoAlbum,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(44.dp)
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Text(
+                        text = if (isTrash) "Recently deleted is empty" else "This album is empty",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    if (!isTrash && liveAlbum.id != EncryptedMedia.FAVORITES_ALBUM_ID) {
+                        Spacer(modifier = Modifier.height(16.dp))
+                        OutlinedButton(
+                            onClick = { onImportToAlbum(liveAlbum.id) },
+                            shape = ControlShape
+                        ) {
+                            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Import photos here")
+                        }
                     }
                 }
-            } else {
-                LazyVerticalGrid(
-                    columns = GridCells.Fixed(3),
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(3.dp),
-                    verticalArrangement = Arrangement.spacedBy(3.dp)
+            }
+        } else {
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(3),
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                verticalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                items(albumMedia, key = { it.id }) { item ->
+                    val isSelected = selectedIds.contains(item.id)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .aspectRatio(1f)
+                            .clip(PhotoTileShape)
+                            .border(
+                                width = if (isSelected) 3.dp else 0.dp,
+                                color = if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent,
+                                shape = PhotoTileShape
+                            )
+                            .combinedClickable(
+                                onClick = {
+                                    if (isSelectionMode) {
+                                        selectedIds = if (isSelected) selectedIds - item.id else selectedIds + item.id
+                                    } else {
+                                        onPhotoClick(item, albumMedia)
+                                    }
+                                },
+                                onLongClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    selectedIds = if (isSelected) selectedIds - item.id else selectedIds + item.id
+                                }
+                            )
+                    ) {
+                        EncryptedThumbnail(
+                            media = item,
+                            repository = repository,
+                            modifier = Modifier.fillMaxSize()
+                        )
+
+                        if (item.isFavorite && !isTrash) {
+                            Icon(
+                                imageVector = Icons.Default.Favorite,
+                                contentDescription = null,
+                                tint = FunctionalFavoriteDark,
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .padding(6.dp)
+                                    .size(15.dp)
+                            )
+                        }
+
+                        if (isSelected) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(6.dp)
+                                    .size(20.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.primary),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Check,
+                                    contentDescription = "Selected",
+                                    tint = MaterialTheme.colorScheme.onPrimary,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                            }
+                        }
+
+                        if (isTrash && item.deletedAt != null) {
+                            val elapsedDays = ((System.currentTimeMillis() - item.deletedAt) / (24L * 60 * 60 * 1000)).toInt()
+                            val daysLeft = (30 - elapsedDays).coerceIn(0, 30)
+                            Surface(
+                                color = Color.Black.copy(alpha = 0.65f),
+                                shape = RoundedCornerShape(4.dp),
+                                modifier = Modifier
+                                    .align(Alignment.TopStart)
+                                    .padding(6.dp)
+                            ) {
+                                Text(
+                                    text = "${daysLeft}d",
+                                    color = Color.White,
+                                    fontSize = 10.sp,
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontFeatureSettings = TabularFigures
+                                    ),
+                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showRenameDialog) {
+        AlertDialog(
+            onDismissRequest = { showRenameDialog = false },
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            title = { Text("Rename album", fontWeight = FontWeight.SemiBold) },
+            text = {
+                OutlinedTextField(
+                    value = renameDraft,
+                    onValueChange = { renameDraft = it },
+                    singleLine = true,
+                    shape = ControlShape,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                Button(
+                    enabled = renameDraft.isNotBlank(),
+                    onClick = {
+                        scope.launch {
+                            repository.renameAlbum(liveAlbum.id, renameDraft.trim())
+                            showRenameDialog = false
+                        }
+                    }
                 ) {
-                    items(albumMedia, key = { it.id }) { item ->
-                        Box(
+                    Text("Save")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showRenameDialog = false }) { Text("Cancel") }
+            }
+        )
+    }
+
+    if (showMoveAlbumDialog) {
+        val targets = albums.filter {
+            it.id != EncryptedMedia.TRASH_ALBUM_ID &&
+                it.id != EncryptedMedia.FAVORITES_ALBUM_ID &&
+                it.id != liveAlbum.id
+        }
+        AlertDialog(
+            onDismissRequest = { showMoveAlbumDialog = false },
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            title = { Text("Move to album") },
+            text = {
+                LazyColumn(modifier = Modifier.fillMaxWidth()) {
+                    items(targets) { dest ->
+                        Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .aspectRatio(1f)
-                                .clip(PhotoTileShape)
-                                .clickable { onPhotoClick(item, albumMedia) }
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable {
+                                    val ids = selectedIds.toList()
+                                    scope.launch {
+                                        ids.forEach { repository.moveMediaToAlbum(it, dest.id) }
+                                        selectedIds = emptySet()
+                                        showMoveAlbumDialog = false
+                                    }
+                                }
+                                .padding(vertical = 12.dp, horizontal = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            EncryptedThumbnail(
-                                media = item,
-                                repository = repository,
-                                modifier = Modifier.fillMaxSize()
+                            Icon(
+                                imageVector = Icons.Default.Folder,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp)
                             )
-
-                            if (isTrash && item.deletedAt != null) {
-                                val elapsedDays = ((System.currentTimeMillis() - item.deletedAt) / (24L * 60 * 60 * 1000)).toInt()
-                                val daysLeft = (30 - elapsedDays).coerceIn(0, 30)
-                                Surface(
-                                    color = Color.Black.copy(alpha = 0.65f),
-                                    shape = RoundedCornerShape(4.dp),
-                                    modifier = Modifier
-                                        .align(Alignment.TopStart)
-                                        .padding(6.dp)
-                                ) {
-                                    Text(
-                                        text = "${daysLeft}d",
-                                        color = Color.White,
-                                        fontSize = 10.sp,
-                                        style = MaterialTheme.typography.labelSmall.copy(
-                                            fontFeatureSettings = TabularFigures
-                                        ),
-                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
-                                    )
-                                }
-
-                                Surface(
-                                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
-                                    shape = RoundedCornerShape(6.dp),
-                                    modifier = Modifier
-                                        .align(Alignment.BottomStart)
-                                        .padding(6.dp)
-                                        .clickable {
-                                            scope.launch { repository.restoreMedia(item) }
-                                        }
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.RestoreFromTrash,
-                                        contentDescription = "Restore",
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier
-                                            .padding(4.dp)
-                                            .size(16.dp)
-                                    )
-                                }
-                            }
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Text(dest.name, style = MaterialTheme.typography.bodyLarge)
                         }
                     }
                 }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { showMoveAlbumDialog = false }) { Text("Cancel") }
             }
-        }
+        )
+    }
 
-        if (showDeleteConfirm) {
-            AlertDialog(
-                onDismissRequest = { showDeleteConfirm = false },
-                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                title = { Text("Delete album?") },
-                text = {
-                    Text(
-                        "Delete '${album.name}'? Items inside stay safely in your vault.",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                },
-                confirmButton = {
-                    Button(
-                        onClick = {
-                            scope.launch {
-                                repository.deleteAlbum(album.id)
-                                showDeleteConfirm = false
-                                onBack()
-                            }
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
-                    ) {
-                        Text("Delete album")
-                    }
-                },
-                dismissButton = {
-                    TextButton(onClick = { showDeleteConfirm = false }) { Text("Cancel") }
+    if (showDeleteConfirm) {
+        AlertDialog(
+            onDismissRequest = { showDeleteConfirm = false },
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            title = { Text("Delete album?") },
+            text = {
+                Text(
+                    "Delete '${liveAlbum.name}'? Items inside stay safely encrypted in your vault.",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        scope.launch {
+                            repository.deleteAlbum(liveAlbum.id)
+                            showDeleteConfirm = false
+                            onBack()
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                ) {
+                    Text("Delete album")
                 }
-            )
-        }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteConfirm = false }) { Text("Cancel") }
+            }
+        )
+    }
 
-        if (showEmptyTrashConfirm) {
-            AlertDialog(
-                onDismissRequest = { showEmptyTrashConfirm = false },
-                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                title = { Text("Delete all items forever?") },
-                text = {
-                    Text(
-                        "All ${albumMedia.size} items in Recently deleted and their encryption keys will be permanently destroyed.",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                },
-                confirmButton = {
-                    Button(
-                        onClick = {
-                            scope.launch {
-                                repository.emptyTrash()
-                                showEmptyTrashConfirm = false
-                            }
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
-                    ) {
-                        Text("Delete forever")
-                    }
-                },
-                dismissButton = {
-                    TextButton(onClick = { showEmptyTrashConfirm = false }) { Text("Cancel") }
+    if (showEmptyTrashConfirm) {
+        AlertDialog(
+            onDismissRequest = { showEmptyTrashConfirm = false },
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            title = { Text("Delete all items forever?") },
+            text = {
+                Text(
+                    "All ${albumMedia.size} items in Recently deleted and their encryption keys will be permanently destroyed.",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        scope.launch {
+                            repository.emptyTrash()
+                            showEmptyTrashConfirm = false
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                ) {
+                    Text("Delete forever")
                 }
-            )
-        }
+            },
+            dismissButton = {
+                TextButton(onClick = { showEmptyTrashConfirm = false }) { Text("Cancel") }
+            }
+        )
     }
 }

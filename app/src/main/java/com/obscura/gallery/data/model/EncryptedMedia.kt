@@ -1,5 +1,6 @@
 package com.obscura.gallery.data.model
 
+import org.json.JSONArray
 import org.json.JSONObject
 
 /**
@@ -19,7 +20,9 @@ data class EncryptedMedia(
     val cipherMode: String = "AES-256-GCM (AEAD)",
     val isDecoy: Boolean = false,
     val deletedAt: Long? = null,
-    val durationMs: Long = 0L
+    val durationMs: Long = 0L,
+    val tags: List<String> = emptyList(),
+    val notes: String = ""
 ) {
     val isVideo: Boolean
         get() = mimeType.startsWith("video/", ignoreCase = true)
@@ -29,7 +32,23 @@ data class EncryptedMedia(
         const val FAVORITES_ALBUM_ID = "album_favorites"
         const val TRASH_ALBUM_ID = "album_trash"
 
+        fun parseTags(raw: String): List<String> {
+            return raw.split(",").map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        }
+
+        fun serializeTags(tags: List<String>): String {
+            return tags.map { it.trim() }.filter { it.isNotEmpty() }.distinct().joinToString(",")
+        }
+
         fun fromJson(json: JSONObject): EncryptedMedia {
+            val parsedTags = mutableListOf<String>()
+            val jsonTags = json.optJSONArray("tags")
+            if (jsonTags != null) {
+                for (i in 0 until jsonTags.length()) {
+                    val tag = jsonTags.optString(i, "").trim()
+                    if (tag.isNotEmpty()) parsedTags.add(tag)
+                }
+            }
             return EncryptedMedia(
                 id = json.getString("id"),
                 blobFileName = json.getString("blobFileName"),
@@ -44,7 +63,9 @@ data class EncryptedMedia(
                 cipherMode = json.optString("cipherMode", "AES-256-GCM (AEAD)"),
                 isDecoy = json.optBoolean("isDecoy", false),
                 deletedAt = if (json.has("deletedAt") && !json.isNull("deletedAt")) json.getLong("deletedAt") else null,
-                durationMs = json.optLong("durationMs", 0L)
+                durationMs = json.optLong("durationMs", 0L),
+                tags = parsedTags.distinct(),
+                notes = json.optString("notes", "")
             )
         }
     }
@@ -68,6 +89,12 @@ data class EncryptedMedia(
             }
             if (durationMs > 0L) {
                 put("durationMs", durationMs)
+            }
+            if (tags.isNotEmpty()) {
+                put("tags", JSONArray(tags))
+            }
+            if (notes.isNotEmpty()) {
+                put("notes", notes)
             }
         }
     }

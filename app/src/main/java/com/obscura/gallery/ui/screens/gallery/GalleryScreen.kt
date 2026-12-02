@@ -10,29 +10,40 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.DriveFileMove
+import androidx.compose.material.icons.automirrored.filled.Sort
+import androidx.compose.material.icons.automirrored.rounded.StickyNote2
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.CameraAlt
@@ -41,18 +52,20 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -63,6 +76,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -71,12 +85,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.obscura.gallery.BuildConfig
@@ -84,6 +101,7 @@ import com.obscura.gallery.data.model.EncryptedMedia
 import com.obscura.gallery.ui.components.DebugLogsDialog
 import com.obscura.gallery.ui.components.EncryptedThumbnail
 import com.obscura.gallery.ui.designsystem.ControlShape
+import com.obscura.gallery.ui.designsystem.FunctionalFavoriteDark
 import com.obscura.gallery.ui.designsystem.PhotoTileShape
 import com.obscura.gallery.ui.designsystem.TabularFigures
 import kotlinx.coroutines.launch
@@ -91,6 +109,9 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -103,9 +124,12 @@ fun GalleryScreen(
     onLaunchCamera: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    val allMedia by viewModel.mediaList.collectAsState()
     val mediaList by viewModel.filteredMedia.collectAsState()
     val albums by viewModel.albums.collectAsState()
     val gridColumns by viewModel.gridColumns.collectAsState()
+    val sortOrder by viewModel.sortOrder.collectAsState()
+    val mediaFilter by viewModel.mediaFilter.collectAsState()
     val selectedMediaIds by viewModel.selectedMediaIds.collectAsState()
     val isSelectionMode by viewModel.isSelectionMode.collectAsState()
     val isImporting by viewModel.isImporting.collectAsState()
@@ -114,12 +138,20 @@ fun GalleryScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
+    val gridState = rememberLazyGridState()
+
     var showDebugLogsDialog by remember { mutableStateOf(false) }
     var showAddMenu by remember { mutableStateOf(false) }
+    var showSortMenu by remember { mutableStateOf(false) }
+    var showGridMenu by remember { mutableStateOf(false) }
     var showMoveAlbumDialog by remember { mutableStateOf(false) }
 
-    val groupedMedia = remember(mediaList) {
-        groupMediaByTimelineSection(mediaList)
+    val groupedMedia = remember(mediaList, sortOrder) {
+        if (sortOrder == GallerySortOrder.LARGEST) {
+            listOf(TimelineSection("Sorted by size", mediaList))
+        } else {
+            groupMediaByTimelineSection(mediaList)
+        }
     }
 
     LaunchedEffect(importMessage) {
@@ -133,154 +165,238 @@ fun GalleryScreen(
         viewModel.clearSelection()
     }
 
-    Scaffold(
-        modifier = modifier.fillMaxSize(),
-        containerColor = MaterialTheme.colorScheme.background,
-        snackbarHost = { SnackbarHost(snackbarHostState) },
-        topBar = {
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                color = MaterialTheme.colorScheme.background
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .statusBarsPadding()
+    ) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            // Top Header
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 14.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (isSelectionMode) "${selectedMediaIds.size} selected" else "Photos",
+                        style = MaterialTheme.typography.headlineMedium.copy(
+                            fontFeatureSettings = TabularFigures
+                        ),
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                    if (!isSelectionMode) {
                         Text(
-                            text = if (isSelectionMode) "${selectedMediaIds.size} selected" else "Photos",
-                            style = MaterialTheme.typography.headlineMedium.copy(
+                            text = "${mediaList.size} encrypted items",
+                            style = MaterialTheme.typography.bodySmall.copy(
                                 fontFeatureSettings = TabularFigures
                             ),
-                            color = MaterialTheme.colorScheme.onBackground
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        if (!isSelectionMode) {
-                            Text(
-                                text = "${mediaList.size} encrypted items",
-                                style = MaterialTheme.typography.bodySmall.copy(
-                                    fontFeatureSettings = TabularFigures
-                                ),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                    }
+                }
+
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (isSelectionMode) {
+                        IconButton(
+                            onClick = { viewModel.selectAll(mediaList.map { it.id }) },
+                            enabled = mediaList.isNotEmpty()
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.SelectAll,
+                                contentDescription = "Select all",
+                                tint = MaterialTheme.colorScheme.onBackground
                             )
                         }
-                    }
-
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (isSelectionMode) {
-                            IconButton(
-                                onClick = { viewModel.favoriteSelected() },
-                                enabled = selectedMediaIds.isNotEmpty()
-                            ) {
+                        IconButton(
+                            onClick = { viewModel.favoriteSelected() },
+                            enabled = selectedMediaIds.isNotEmpty()
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Favorite,
+                                contentDescription = "Favorite selected",
+                                tint = MaterialTheme.colorScheme.onBackground
+                            )
+                        }
+                        IconButton(
+                            onClick = { showMoveAlbumDialog = true },
+                            enabled = selectedMediaIds.isNotEmpty()
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.DriveFileMove,
+                                contentDescription = "Move to album",
+                                tint = MaterialTheme.colorScheme.onBackground
+                            )
+                        }
+                        IconButton(
+                            onClick = { viewModel.deleteSelected() },
+                            enabled = selectedMediaIds.isNotEmpty()
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Delete,
+                                contentDescription = "Move to Recently deleted",
+                                tint = if (selectedMediaIds.isNotEmpty()) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        TextButton(onClick = { viewModel.clearSelection() }) {
+                            Text("Done", fontWeight = FontWeight.SemiBold)
+                        }
+                    } else {
+                        if (BuildConfig.DEBUG) {
+                            IconButton(onClick = { showDebugLogsDialog = true }) {
                                 Icon(
-                                    imageVector = Icons.Default.Favorite,
-                                    contentDescription = "Favorite selected",
-                                    tint = MaterialTheme.colorScheme.onBackground
+                                    imageVector = Icons.Default.BugReport,
+                                    contentDescription = "Debug logs",
+                                    tint = MaterialTheme.colorScheme.primary
                                 )
                             }
-                            IconButton(
-                                onClick = { showMoveAlbumDialog = true },
-                                enabled = selectedMediaIds.isNotEmpty()
-                            ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Filled.DriveFileMove,
-                                    contentDescription = "Move to album",
-                                    tint = MaterialTheme.colorScheme.onBackground
-                                )
-                            }
-                            IconButton(
-                                onClick = { viewModel.deleteSelected() },
-                                enabled = selectedMediaIds.isNotEmpty()
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Delete,
-                                    contentDescription = "Move to Recently deleted",
-                                    tint = if (selectedMediaIds.isNotEmpty()) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            TextButton(onClick = { viewModel.clearSelection() }) {
-                                Text("Done", fontWeight = FontWeight.SemiBold)
-                            }
-                        } else {
-                            if (BuildConfig.DEBUG) {
-                                IconButton(onClick = { showDebugLogsDialog = true }) {
-                                    Icon(
-                                        imageVector = Icons.Default.BugReport,
-                                        contentDescription = "Debug logs",
-                                        tint = MaterialTheme.colorScheme.primary
-                                    )
-                                }
-                            }
+                        }
 
-                            Box {
-                                IconButton(onClick = { showAddMenu = true }) {
-                                    Icon(
-                                        imageVector = Icons.Default.Add,
-                                        contentDescription = "Add media",
-                                        tint = MaterialTheme.colorScheme.onBackground
-                                    )
-                                }
-                                DropdownMenu(
-                                    expanded = showAddMenu,
-                                    onDismissRequest = { showAddMenu = false },
-                                    modifier = Modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                                ) {
-                                    DropdownMenuItem(
-                                        text = { Text("Take photo or video") },
-                                        leadingIcon = {
-                                            Icon(Icons.Default.CameraAlt, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                                        },
-                                        onClick = {
-                                            showAddMenu = false
-                                            onLaunchCamera()
-                                        }
-                                    )
-                                    DropdownMenuItem(
-                                        text = { Text("Import from gallery") },
-                                        leadingIcon = {
-                                            Icon(Icons.Default.PhotoLibrary, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                                        },
-                                        onClick = {
-                                            showAddMenu = false
-                                            onLaunchPicker()
-                                        }
-                                    )
-                                    DropdownMenuItem(
-                                        text = { Text("Choose from files") },
-                                        leadingIcon = {
-                                            Icon(Icons.Default.Folder, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                                        },
-                                        onClick = {
-                                            showAddMenu = false
-                                            onLaunchDocPicker()
-                                        }
-                                    )
-                                }
-                            }
-
-                            IconButton(onClick = {
-                                viewModel.lockVault()
-                                onLockRequested()
-                            }) {
+                        // Grid Column Density Switcher
+                        Box {
+                            IconButton(onClick = { showGridMenu = true }) {
                                 Icon(
-                                    imageVector = Icons.Default.Lock,
-                                    contentDescription = "Lock vault",
+                                    imageVector = Icons.Default.GridView,
+                                    contentDescription = "Grid columns",
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
+                            DropdownMenu(
+                                expanded = showGridMenu,
+                                onDismissRequest = { showGridMenu = false },
+                                modifier = Modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                            ) {
+                                listOf(2, 3, 4, 5, 6).forEach { cols ->
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                text = "$cols columns",
+                                                color = if (cols == gridColumns) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                                            )
+                                        },
+                                        onClick = {
+                                            viewModel.setGridColumns(cols)
+                                            showGridMenu = false
+                                        }
+                                    )
+                                }
+                            }
+                        }
+
+                        // Sort Menu
+                        Box {
+                            IconButton(onClick = { showSortMenu = true }) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.Sort,
+                                    contentDescription = "Sort order",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            DropdownMenu(
+                                expanded = showSortMenu,
+                                onDismissRequest = { showSortMenu = false },
+                                modifier = Modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                            ) {
+                                GallerySortOrder.entries.forEach { order ->
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                text = order.label,
+                                                color = if (order == sortOrder) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                                            )
+                                        },
+                                        onClick = {
+                                            viewModel.setSortOrder(order)
+                                            showSortMenu = false
+                                        }
+                                    )
+                                }
+                            }
+                        }
+
+                        // Import / Capture Menu
+                        Box {
+                            IconButton(onClick = { showAddMenu = true }) {
+                                Icon(
+                                    imageVector = Icons.Default.Add,
+                                    contentDescription = "Add media",
+                                    tint = MaterialTheme.colorScheme.onBackground
+                                )
+                            }
+                            DropdownMenu(
+                                expanded = showAddMenu,
+                                onDismissRequest = { showAddMenu = false },
+                                modifier = Modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("Take photo or video") },
+                                    leadingIcon = {
+                                        Icon(Icons.Default.CameraAlt, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                    },
+                                    onClick = {
+                                        showAddMenu = false
+                                        onLaunchCamera()
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Import from gallery") },
+                                    leadingIcon = {
+                                        Icon(Icons.Default.PhotoLibrary, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                    },
+                                    onClick = {
+                                        showAddMenu = false
+                                        onLaunchPicker()
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Choose from files") },
+                                    leadingIcon = {
+                                        Icon(Icons.Default.Folder, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                    },
+                                    onClick = {
+                                        showAddMenu = false
+                                        onLaunchDocPicker()
+                                    }
+                                )
+                            }
+                        }
+
+                        IconButton(onClick = {
+                            viewModel.lockVault()
+                            onLockRequested()
+                        }) {
+                            Icon(
+                                imageVector = Icons.Default.Lock,
+                                contentDescription = "Lock vault",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
                     }
                 }
             }
-        }
-    ) { innerPadding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-        ) {
+
+            // Quick Filter Chips Strip
+            if (allMedia.isNotEmpty() && !isSelectionMode) {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 20.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 8.dp)
+                ) {
+                    items(GalleryMediaFilter.entries) { filter ->
+                        FilterChip(
+                            selected = mediaFilter == filter,
+                            onClick = { viewModel.setMediaFilter(filter) },
+                            label = { Text(filter.label) }
+                        )
+                    }
+                }
+            }
+
             if (importMessage != null) {
                 Surface(
                     color = MaterialTheme.colorScheme.surfaceContainer,
@@ -352,161 +468,241 @@ fun GalleryScreen(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(32.dp),
+                        .padding(horizontal = 32.dp, vertical = 24.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center
-                    ) {
-                        Text(
-                            text = "No photos or videos yet",
-                            style = MaterialTheme.typography.titleLarge,
-                            color = MaterialTheme.colorScheme.onBackground
-                        )
-
-                        Spacer(modifier = Modifier.height(8.dp))
-
-                        Text(
-                            text = "Media imported or captured here stays encrypted in private storage and hidden from other apps.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            textAlign = TextAlign.Center
-                        )
-
-                        Spacer(modifier = Modifier.height(28.dp))
-
-                        Button(
-                            onClick = { onLaunchPicker() },
-                            shape = ControlShape,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(48.dp)
-                        ) {
-                            Text("Import from gallery", fontWeight = FontWeight.Medium)
+                    if (allMedia.isNotEmpty() && mediaFilter != GalleryMediaFilter.ALL) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(
+                                text = "No ${mediaFilter.label.lowercase()} found",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onBackground
+                            )
+                            Spacer(modifier = Modifier.height(12.dp))
+                            OutlinedButton(
+                                onClick = { viewModel.setMediaFilter(GalleryMediaFilter.ALL) },
+                                shape = ControlShape
+                            ) {
+                                Text("Show all items")
+                            }
                         }
-
-                        Spacer(modifier = Modifier.height(10.dp))
-
-                        OutlinedButton(
-                            onClick = { onLaunchCamera() },
-                            shape = ControlShape,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(48.dp)
+                    } else {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center
                         ) {
-                            Text("Take private photo or video", fontWeight = FontWeight.Medium)
-                        }
-
-                        Spacer(modifier = Modifier.height(10.dp))
-
-                        TextButton(
-                            onClick = { onLaunchDocPicker() },
-                            modifier = Modifier.height(48.dp)
-                        ) {
-                            Text("Choose from files", fontWeight = FontWeight.Medium)
+                            Text(
+                                text = "No photos or videos yet",
+                                style = MaterialTheme.typography.titleLarge,
+                                color = MaterialTheme.colorScheme.onBackground
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Text(
+                                text = "Media imported or captured here stays encrypted in private storage and hidden from other apps.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center
+                            )
+                            Spacer(modifier = Modifier.height(28.dp))
+                            Button(
+                                onClick = { onLaunchPicker() },
+                                shape = ControlShape,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                            ) {
+                                Text("Import from gallery", fontWeight = FontWeight.Medium)
+                            }
+                            Spacer(modifier = Modifier.height(10.dp))
+                            OutlinedButton(
+                                onClick = { onLaunchCamera() },
+                                shape = ControlShape,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                            ) {
+                                Text("Take private photo or video", fontWeight = FontWeight.Medium)
+                            }
+                            Spacer(modifier = Modifier.height(10.dp))
+                            TextButton(
+                                onClick = { onLaunchDocPicker() },
+                                modifier = Modifier.height(48.dp)
+                            ) {
+                                Text("Choose from files", fontWeight = FontWeight.Medium)
+                            }
                         }
                     }
                 }
             } else {
                 val currentColsState by rememberUpdatedState(gridColumns)
+                val orderedIds = remember(groupedMedia) {
+                    groupedMedia.flatMap { section -> section.items.map { it.id } }
+                }
+                val idToIndex = remember(orderedIds) {
+                    orderedIds.withIndex().associate { (index, id) -> id to index }
+                }
 
-                LazyVerticalGrid(
-                    columns = GridCells.Fixed(gridColumns),
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .pinchGridColumns(
-                            getCurrentColumns = { currentColsState },
-                            onColumnsChanged = { cols -> viewModel.setGridColumns(cols) }
+                Box(modifier = Modifier.fillMaxSize()) {
+                    LazyVerticalGrid(
+                        state = gridState,
+                        columns = GridCells.Fixed(gridColumns),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .pinchGridColumns(
+                                getCurrentColumns = { currentColsState },
+                                onColumnsChanged = { cols -> viewModel.setGridColumns(cols) }
+                            )
+                            .dragSelectGrid(
+                                gridState = gridState,
+                                orderedIds = orderedIds,
+                                idToIndex = idToIndex,
+                                currentSelection = { viewModel.selectedMediaIds.value },
+                                onSelectionChanged = { updated -> viewModel.setSelection(updated) },
+                                onDragActivated = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                }
+                            ),
+                        contentPadding = PaddingValues(
+                            start = 4.dp,
+                            end = 4.dp,
+                            top = 4.dp,
+                            bottom = 112.dp
                         ),
-                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(3.dp),
-                    verticalArrangement = Arrangement.spacedBy(3.dp)
-                ) {
-                    groupedMedia.forEach { section ->
-                        item(
-                            key = "header_${section.label}",
-                            span = { GridItemSpan(maxLineSpan) }
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
+                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        groupedMedia.forEach { section ->
+                            item(
+                                key = "header_${section.label}",
+                                span = { GridItemSpan(maxLineSpan) }
                             ) {
-                                Text(
-                                    text = section.label,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = MaterialTheme.colorScheme.onBackground
-                                )
-                                Text(
-                                    text = "${section.items.size}",
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        fontFeatureSettings = TabularFigures
-                                    ),
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = section.label,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = MaterialTheme.colorScheme.onBackground
+                                    )
+                                    Text(
+                                        text = "${section.items.size}",
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontFeatureSettings = TabularFigures
+                                        ),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
                             }
-                        }
 
-                        items(section.items, key = { it.id }) { item ->
-                            val isSelected = selectedMediaIds.contains(item.id)
+                            items(section.items, key = { it.id }) { item ->
+                                val isSelected = selectedMediaIds.contains(item.id)
 
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .aspectRatio(1f)
-                                    .clip(PhotoTileShape)
-                                    .border(
-                                        width = if (isSelected) 3.dp else 0.dp,
-                                        color = if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent,
-                                        shape = PhotoTileShape
-                                    )
-                                    .combinedClickable(
-                                        onClick = {
-                                            if (isSelectionMode) {
-                                                viewModel.toggleMediaSelection(item.id)
-                                            } else {
-                                                onPhotoClick(item, mediaList)
-                                            }
-                                        },
-                                        onLongClick = {
-                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                            viewModel.toggleMediaSelection(item.id)
-                                        }
-                                    )
-                            ) {
-                                EncryptedThumbnail(
-                                    media = item,
-                                    repository = viewModel.repository,
-                                    modifier = Modifier.fillMaxSize()
-                                )
-
-                                if (isSelected) {
-                                    Box(
-                                        modifier = Modifier
-                                            .align(Alignment.TopEnd)
-                                            .padding(6.dp)
-                                            .size(20.dp)
-                                            .clip(CircleShape)
-                                            .background(MaterialTheme.colorScheme.primary),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.Check,
-                                            contentDescription = "Selected",
-                                            tint = MaterialTheme.colorScheme.onPrimary,
-                                            modifier = Modifier.size(13.dp)
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .aspectRatio(1f)
+                                        .clip(PhotoTileShape)
+                                        .border(
+                                            width = if (isSelected) 3.dp else 0.dp,
+                                            color = if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent,
+                                            shape = PhotoTileShape
                                         )
+                                        .combinedClickable(
+                                            onClick = {
+                                                if (isSelectionMode) {
+                                                    viewModel.toggleMediaSelection(item.id)
+                                                } else {
+                                                    onPhotoClick(item, mediaList)
+                                                }
+                                            },
+                                            onLongClick = {
+                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                viewModel.toggleMediaSelection(item.id)
+                                            }
+                                        )
+                                ) {
+                                    EncryptedThumbnail(
+                                        media = item,
+                                        repository = viewModel.repository,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+
+                                    if (item.notes.isNotEmpty() || item.tags.isNotEmpty()) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Rounded.StickyNote2,
+                                            contentDescription = "Has private note or tags",
+                                            tint = Color.White.copy(alpha = 0.85f),
+                                            modifier = Modifier
+                                                .align(Alignment.BottomStart)
+                                                .padding(6.dp)
+                                                .size(14.dp)
+                                        )
+                                    }
+
+                                    if (item.isFavorite) {
+                                        Icon(
+                                            imageVector = Icons.Default.Favorite,
+                                            contentDescription = "Favorite",
+                                            tint = FunctionalFavoriteDark,
+                                            modifier = Modifier
+                                                .align(Alignment.BottomEnd)
+                                                .padding(6.dp)
+                                                .size(15.dp)
+                                        )
+                                    }
+
+                                    if (isSelected) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .background(Color.Black.copy(alpha = 0.25f))
+                                        )
+                                        Box(
+                                            modifier = Modifier
+                                                .align(Alignment.TopEnd)
+                                                .padding(6.dp)
+                                                .size(20.dp)
+                                                .clip(CircleShape)
+                                                .background(MaterialTheme.colorScheme.primary),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Check,
+                                                contentDescription = "Selected",
+                                                tint = MaterialTheme.colorScheme.onPrimary,
+                                                modifier = Modifier.size(13.dp)
+                                            )
+                                        }
                                     }
                                 }
                             }
                         }
                     }
+
+                    // Fast Timeline Date Scrubber
+                    if (mediaList.size >= 15) {
+                        FastTimelineScrollbar(
+                            gridState = gridState,
+                            sections = groupedMedia,
+                            modifier = Modifier
+                                .align(Alignment.CenterEnd)
+                                .padding(top = 12.dp, bottom = 112.dp, end = 4.dp)
+                        )
+                    }
                 }
             }
         }
+
+        SnackbarHost(
+            hostState = snackbarHostState,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = 96.dp)
+        )
     }
 
     if (showMoveAlbumDialog) {
@@ -562,6 +758,108 @@ fun GalleryScreen(
     }
 }
 
+@Composable
+private fun FastTimelineScrollbar(
+    gridState: LazyGridState,
+    sections: List<TimelineSection>,
+    modifier: Modifier = Modifier
+) {
+    val totalGridSlots = remember(sections) {
+        sections.sumOf { 1 + it.items.size }
+    }
+    if (totalGridSlots <= 1) return
+
+    // Flatten slot -> section label lookup
+    val slotLabels = remember(sections) {
+        buildList {
+            for (section in sections) {
+                add(section.label)
+                repeat(section.items.size) { add(section.label) }
+            }
+        }
+    }
+
+    var isDragging by remember { mutableStateOf(false) }
+    var dragFraction by remember { mutableFloatStateOf(0f) }
+    val scope = rememberCoroutineScope()
+
+    val scrollFraction = if (isDragging) {
+        dragFraction
+    } else {
+        (gridState.firstVisibleItemIndex.toFloat() / max(1, totalGridSlots - 1).toFloat()).coerceIn(0f, 1f)
+    }
+
+    val activeSlot = (scrollFraction * (slotLabels.size - 1)).roundToInt().coerceIn(0, slotLabels.lastIndex)
+    val bubbleLabel = slotLabels.getOrElse(activeSlot) { "" }
+
+    BoxWithConstraints(
+        modifier = modifier
+            .fillMaxHeight()
+            .width(180.dp),
+        contentAlignment = Alignment.TopEnd
+    ) {
+        val density = LocalDensity.current
+        val trackHeightPx = with(density) { (maxHeight - 44.dp).toPx().coerceAtLeast(1f) }
+        val thumbOffsetY = (scrollFraction * trackHeightPx).roundToInt()
+
+        if (isDragging && bubbleLabel.isNotEmpty()) {
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                shadowElevation = 6.dp,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier
+                    .padding(end = 34.dp)
+                    .offset { IntOffset(0, thumbOffsetY) }
+            ) {
+                Text(
+                    text = bubbleLabel,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                )
+            }
+        }
+
+        // Thumb track
+        Box(
+            modifier = Modifier
+                .fillMaxHeight()
+                .width(28.dp)
+                .pointerInput(totalGridSlots, trackHeightPx) {
+                    detectVerticalDragGestures(
+                        onDragStart = { offset ->
+                            isDragging = true
+                            val frac = (offset.y / trackHeightPx).coerceIn(0f, 1f)
+                            dragFraction = frac
+                            val targetIdx = (frac * (totalGridSlots - 1)).roundToInt().coerceIn(0, totalGridSlots - 1)
+                            scope.launch { gridState.scrollToItem(targetIdx) }
+                        },
+                        onDragEnd = { isDragging = false },
+                        onDragCancel = { isDragging = false },
+                        onVerticalDrag = { change, _ ->
+                            change.consume()
+                            val frac = (change.position.y / trackHeightPx).coerceIn(0f, 1f)
+                            dragFraction = frac
+                            val targetIdx = (frac * (totalGridSlots - 1)).roundToInt().coerceIn(0, totalGridSlots - 1)
+                            scope.launch { gridState.scrollToItem(targetIdx) }
+                        }
+                    )
+                }
+        ) {
+            Surface(
+                shape = CircleShape,
+                color = if (isDragging) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.85f),
+                shadowElevation = 3.dp,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .offset { IntOffset(0, thumbOffsetY) }
+                    .size(width = 18.dp, height = 38.dp)
+            ) {}
+        }
+    }
+}
+
 private data class TimelineSection(
     val label: String,
     val items: List<EncryptedMedia>
@@ -595,6 +893,60 @@ private fun groupMediaByTimelineSection(items: List<EncryptedMedia>): List<Timel
     }
 
     return orderedMap.entries.map { TimelineSection(it.key, it.value) }
+}
+
+private fun LazyGridState.hitTestMediaIndex(
+    pointer: Offset,
+    idToIndex: Map<String, Int>
+): Int? {
+    for (itemInfo in layoutInfo.visibleItemsInfo) {
+        val key = itemInfo.key as? String ?: continue
+        val mediaIndex = idToIndex[key] ?: continue
+        val left = itemInfo.offset.x.toFloat()
+        val top = itemInfo.offset.y.toFloat()
+        val right = left + itemInfo.size.width.toFloat()
+        val bottom = top + itemInfo.size.height.toFloat()
+        if (pointer.x in left..right && pointer.y in top..bottom) {
+            return mediaIndex
+        }
+    }
+    return null
+}
+
+private fun Modifier.dragSelectGrid(
+    gridState: LazyGridState,
+    orderedIds: List<String>,
+    idToIndex: Map<String, Int>,
+    currentSelection: () -> Set<String>,
+    onSelectionChanged: (Set<String>) -> Unit,
+    onDragActivated: () -> Unit
+): Modifier = this.pointerInput(orderedIds) {
+    var anchorIndex: Int? = null
+    var baseSelection: Set<String> = emptySet()
+
+    detectDragGesturesAfterLongPress(
+        onDragStart = { startOffset ->
+            val hit = gridState.hitTestMediaIndex(startOffset, idToIndex)
+            if (hit != null) {
+                anchorIndex = hit
+                baseSelection = currentSelection()
+                val hitId = orderedIds[hit]
+                onSelectionChanged(baseSelection + hitId)
+                onDragActivated()
+            }
+        },
+        onDrag = { change, _ ->
+            val anchor = anchorIndex ?: return@detectDragGesturesAfterLongPress
+            change.consume()
+            val hit = gridState.hitTestMediaIndex(change.position, idToIndex) ?: return@detectDragGesturesAfterLongPress
+            val low = min(anchor, hit)
+            val high = max(anchor, hit)
+            val rangeIds = orderedIds.subList(low, high + 1).toSet()
+            onSelectionChanged(baseSelection + rangeIds)
+        },
+        onDragEnd = { anchorIndex = null },
+        onDragCancel = { anchorIndex = null }
+    )
 }
 
 /**

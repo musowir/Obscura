@@ -41,6 +41,7 @@ class VaultPreferences(context: Context) {
         private const val KEY_BREAK_IN_THRESHOLD = "break_in_threshold"
         private const val KEY_DISCREET_ALIAS = "discreet_launcher_alias"
         private const val KEY_GRID_COLUMNS = "grid_columns"
+        private const val KEY_SORT_ORDER = "gallery_sort_order"
     }
 
     private val _themeModeFlow = MutableStateFlow(readThemeMode())
@@ -125,4 +126,8 @@ class VaultPreferences(context: Context) {
     var gridColumns: Int
         get() = prefs.getInt(KEY_GRID_COLUMNS, 3).coerceIn(2, 6)
         set(value) = prefs.edit().putInt(KEY_GRID_COLUMNS, value.coerceIn(2, 6)).apply()
+
+    var sortOrder: String
+        get() = prefs.getString(KEY_SORT_ORDER, "NEWEST") ?: "NEWEST"
+        set(value) = prefs.edit().putString(KEY_SORT_ORDER, value).apply()
 }

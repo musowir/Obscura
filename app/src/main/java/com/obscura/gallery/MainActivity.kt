@@ -17,32 +17,56 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -54,7 +78,9 @@ import com.obscura.gallery.core.keystore.KeystoreManager
 import com.obscura.gallery.core.session.VaultSessionManager
 import com.obscura.gallery.core.upgrade.LegacyInstallDetector
 import com.obscura.gallery.crypto.SecureMemory
+import com.obscura.gallery.data.model.EncryptedMedia
 import com.obscura.gallery.data.model.VaultSession
+import com.obscura.gallery.ui.designsystem.FloatingToolbarShape
 import com.obscura.gallery.ui.designsystem.ObscuraMotion
 import com.obscura.gallery.ui.designsystem.ObscuraTheme
 import com.obscura.gallery.ui.designsystem.TrueDarkBackground
@@ -62,6 +88,7 @@ import com.obscura.gallery.ui.navigation.Screen
 import com.obscura.gallery.ui.screens.albums.AlbumDetailScreen
 import com.obscura.gallery.ui.screens.albums.AlbumsScreen
 import com.obscura.gallery.ui.screens.camera.PrivateCameraScreen
+import com.obscura.gallery.ui.screens.editor.PhotoEditorScreen
 import com.obscura.gallery.ui.screens.gallery.GalleryScreen
 import com.obscura.gallery.ui.screens.gallery.GalleryViewModel
 import com.obscura.gallery.ui.screens.lock.LockScreen
@@ -79,12 +106,16 @@ class MainActivity : FragmentActivity() {
     private val galleryViewModel: GalleryViewModel by viewModels()
     private val keystoreManager: KeystoreManager by lazy { KeystoreManager() }
 
+    private var pendingImportAlbumId: String = EncryptedMedia.DEFAULT_ALBUM_ID
+
     private val pickMediaLauncher = registerForActivityResult(
         ActivityResultContracts.PickMultipleVisualMedia(maxItems = 100)
     ) { uris ->
         DebugLogger.i("MainActivity", "pickMediaLauncher callback: received ${uris.size} URIs")
+        val targetAlbumId = pendingImportAlbumId
+        pendingImportAlbumId = EncryptedMedia.DEFAULT_ALBUM_ID
         if (uris.isNotEmpty()) {
-            galleryViewModel.importUris(this, uris)
+            galleryViewModel.importUris(this, uris, targetAlbumId)
         } else {
             VaultSession.isPickerActive = false
             galleryViewModel.showPickerCancelledMessage()
@@ -95,8 +126,10 @@ class MainActivity : FragmentActivity() {
         ActivityResultContracts.OpenMultipleDocuments()
     ) { uris ->
         DebugLogger.i("MainActivity", "pickDocLauncher callback: received ${uris.size} URIs")
+        val targetAlbumId = pendingImportAlbumId
+        pendingImportAlbumId = EncryptedMedia.DEFAULT_ALBUM_ID
         if (uris.isNotEmpty()) {
-            galleryViewModel.importUris(this, uris)
+            galleryViewModel.importUris(this, uris, targetAlbumId)
         } else {
             VaultSession.isPickerActive = false
             galleryViewModel.showPickerCancelledMessage()
@@ -115,16 +148,18 @@ class MainActivity : FragmentActivity() {
         }
     }
 
-    private fun launchPhotoPicker() {
-        DebugLogger.i("MainActivity", "launchPhotoPicker called: ImageAndVideo")
+    private fun launchPhotoPicker(albumId: String = EncryptedMedia.DEFAULT_ALBUM_ID) {
+        DebugLogger.i("MainActivity", "launchPhotoPicker called: ImageAndVideo, albumId=$albumId")
+        pendingImportAlbumId = albumId
         VaultSession.isPickerActive = true
         pickMediaLauncher.launch(
             PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
         )
     }
 
-    private fun launchDocumentPicker() {
-        DebugLogger.i("MainActivity", "launchDocumentPicker called: image/* + video/*")
+    private fun launchDocumentPicker(albumId: String = EncryptedMedia.DEFAULT_ALBUM_ID) {
+        DebugLogger.i("MainActivity", "launchDocumentPicker called: image/* + video/*, albumId=$albumId")
+        pendingImportAlbumId = albumId
         VaultSession.isPickerActive = true
         pickDocLauncher.launch(arrayOf("image/*", "video/*"))
     }
@@ -241,172 +276,286 @@ class MainActivity : FragmentActivity() {
                             )
                         }
                     } else {
-                        val showBottomNav = currentScreen is Screen.Gallery ||
+                        val isSelectionMode by galleryViewModel.isSelectionMode.collectAsState()
+                        var viewerReturnScreen by remember { mutableStateOf<Screen>(Screen.Gallery) }
+                        var showQuickAddMenu by remember { mutableStateOf(false) }
+
+                        val showFloatingToolbar = (currentScreen is Screen.Gallery ||
                             currentScreen is Screen.Albums ||
                             currentScreen is Screen.Search ||
-                            currentScreen is Screen.Settings
+                            currentScreen is Screen.Settings) && !isSelectionMode
 
-                        Scaffold(
-                            modifier = Modifier.fillMaxSize(),
-                            containerColor = MaterialTheme.colorScheme.background,
-                            bottomBar = {
-                                if (showBottomNav) {
-                                    NavigationBar(
-                                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                                        tonalElevation = 0.dp
-                                    ) {
-                                        NavigationBarItem(
-                                            icon = { Icon(Icons.Default.PhotoLibrary, contentDescription = "Photos") },
-                                            label = { Text("Photos", fontSize = 11.sp) },
-                                            selected = currentScreen is Screen.Gallery,
-                                            onClick = { currentScreen = Screen.Gallery }
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(MaterialTheme.colorScheme.background)
+                        ) {
+                            val reducedMotion = remember {
+                                try {
+                                    Settings.Global.getFloat(
+                                        contentResolver,
+                                        Settings.Global.ANIMATOR_DURATION_SCALE,
+                                        1f
+                                    ) == 0f
+                                } catch (_: Exception) {
+                                    false
+                                }
+                            }
+                            Crossfade(
+                                targetState = currentScreen,
+                                animationSpec = tween(if (reducedMotion) 0 else ObscuraMotion.DurationMedium),
+                                label = "ScreenTransition"
+                            ) { screen ->
+                                when (screen) {
+                                    is Screen.Gallery -> {
+                                        GalleryScreen(
+                                            viewModel = galleryViewModel,
+                                            onPhotoClick = { media, list ->
+                                                viewerReturnScreen = Screen.Gallery
+                                                currentScreen = Screen.Viewer(media, list)
+                                            },
+                                            onLockRequested = { currentScreen = Screen.Gallery },
+                                            onLaunchPicker = { launchPhotoPicker() },
+                                            onLaunchDocPicker = { launchDocumentPicker() },
+                                            onLaunchCamera = { currentScreen = Screen.Camera }
                                         )
-                                        NavigationBarItem(
-                                            icon = { Icon(Icons.Default.Folder, contentDescription = "Albums") },
-                                            label = { Text("Albums", fontSize = 11.sp) },
-                                            selected = currentScreen is Screen.Albums || currentScreen is Screen.AlbumDetail,
-                                            onClick = { currentScreen = Screen.Albums }
+                                    }
+                                    is Screen.Albums -> {
+                                        BackHandler { currentScreen = Screen.Gallery }
+                                        AlbumsScreen(
+                                            repository = repository,
+                                            onAlbumClick = { album -> currentScreen = Screen.AlbumDetail(album) }
                                         )
-                                        NavigationBarItem(
-                                            icon = { Icon(Icons.Default.Search, contentDescription = "Search") },
-                                            label = { Text("Search", fontSize = 11.sp) },
-                                            selected = currentScreen is Screen.Search,
-                                            onClick = { currentScreen = Screen.Search }
+                                    }
+                                    is Screen.AlbumDetail -> {
+                                        BackHandler { currentScreen = Screen.Albums }
+                                        AlbumDetailScreen(
+                                            album = screen.album,
+                                            repository = repository,
+                                            onPhotoClick = { media, list ->
+                                                viewerReturnScreen = Screen.AlbumDetail(screen.album)
+                                                currentScreen = Screen.Viewer(media, list)
+                                            },
+                                            onBack = { currentScreen = Screen.Albums },
+                                            onImportToAlbum = { targetAlbumId ->
+                                                launchPhotoPicker(targetAlbumId)
+                                            }
                                         )
-                                        NavigationBarItem(
-                                            icon = { Icon(Icons.Default.Settings, contentDescription = "Settings") },
-                                            label = { Text("Settings", fontSize = 11.sp) },
-                                            selected = currentScreen is Screen.Settings,
-                                            onClick = { currentScreen = Screen.Settings }
+                                    }
+                                    is Screen.Search -> {
+                                        BackHandler { currentScreen = Screen.Gallery }
+                                        SearchScreen(
+                                            repository = repository,
+                                            onPhotoClick = { media, list ->
+                                                viewerReturnScreen = Screen.Search
+                                                currentScreen = Screen.Viewer(media, list)
+                                            }
+                                        )
+                                    }
+                                    is Screen.Viewer -> {
+                                        BackHandler { currentScreen = viewerReturnScreen }
+                                        MediaViewerScreen(
+                                            media = screen.media,
+                                            mediaList = screen.sourceList,
+                                            repository = repository,
+                                            onBack = { currentScreen = viewerReturnScreen },
+                                            onEdit = { media -> currentScreen = Screen.Editor(media) }
+                                        )
+                                    }
+                                    is Screen.Editor -> {
+                                        BackHandler {
+                                            currentScreen = Screen.Viewer(screen.media, repository.mediaList.value)
+                                        }
+                                        PhotoEditorScreen(
+                                            media = screen.media,
+                                            vaultRepository = repository,
+                                            onBack = {
+                                                currentScreen = Screen.Viewer(screen.media, repository.mediaList.value)
+                                            },
+                                            onSaved = { saved ->
+                                                currentScreen = Screen.Viewer(saved, repository.mediaList.value)
+                                            }
+                                        )
+                                    }
+                                    is Screen.Camera -> {
+                                        BackHandler { currentScreen = Screen.Gallery }
+                                        PrivateCameraScreen(
+                                            cameraTempDir = repository.cameraTempDir,
+                                            onPhotoCaptured = { bytes ->
+                                                galleryViewModel.importCapturedPhoto(bytes)
+                                            },
+                                            onVideoCaptured = { file ->
+                                                galleryViewModel.importCapturedVideo(file)
+                                            },
+                                            onClose = { currentScreen = Screen.Gallery }
+                                        )
+                                    }
+                                    is Screen.Settings -> {
+                                        BackHandler { currentScreen = Screen.Gallery }
+                                        SettingsScreen(
+                                            preferences = preferences,
+                                            onBack = { currentScreen = Screen.Gallery },
+                                            onLockRequested = { currentScreen = Screen.Gallery },
+                                            onOpenIntruderLogs = { currentScreen = Screen.IntruderLogs },
+                                            onOpenBackupRestore = { currentScreen = Screen.BackupRestore },
+                                            onBiometricEnroll = { vmkCopy, onDone ->
+                                                launchBiometricEnrollment(vmkCopy, onDone)
+                                            },
+                                            onBiometricDisable = {
+                                                preferences.isBiometricsEnabled = false
+                                                preferences.isBiometricHardwareBound = false
+                                                preferences.wrappedBiometricKey = null
+                                                preferences.biometricIv = null
+                                                try {
+                                                    keystoreManager.deleteKey()
+                                                } catch (_: Exception) {}
+                                            }
+                                        )
+                                    }
+                                    is Screen.IntruderLogs -> {
+                                        BackHandler { currentScreen = Screen.Settings }
+                                        IntruderLogsScreen(
+                                            repository = repository,
+                                            onBack = { currentScreen = Screen.Settings }
+                                        )
+                                    }
+                                    is Screen.BackupRestore -> {
+                                        BackHandler { currentScreen = Screen.Settings }
+                                        BackupRestoreScreen(
+                                            isRestoreOnly = false,
+                                            onRestoredAndUnlocked = { currentScreen = Screen.Gallery },
+                                            onBack = { currentScreen = Screen.Settings }
+                                        )
+                                    }
+                                    else -> {
+                                        GalleryScreen(
+                                            viewModel = galleryViewModel,
+                                            onPhotoClick = { media, list ->
+                                                viewerReturnScreen = Screen.Gallery
+                                                currentScreen = Screen.Viewer(media, list)
+                                            },
+                                            onLockRequested = { currentScreen = Screen.Gallery },
+                                            onLaunchPicker = { launchPhotoPicker() },
+                                            onLaunchDocPicker = { launchDocumentPicker() },
+                                            onLaunchCamera = { currentScreen = Screen.Camera }
                                         )
                                     }
                                 }
                             }
-                        ) { innerPadding ->
-                            Box(
+
+                            // Floating Translucent M3 Expressive Bottom Toolbar + Detached Circular Action FAB
+                            AnimatedVisibility(
+                                visible = showFloatingToolbar,
+                                enter = fadeIn() + slideInVertically { it },
+                                exit = fadeOut() + slideOutVertically { it },
                                 modifier = Modifier
-                                    .fillMaxSize()
-                                    .padding(innerPadding)
+                                    .align(Alignment.BottomCenter)
+                                    .navigationBarsPadding()
+                                    .padding(horizontal = 16.dp, vertical = 12.dp)
                             ) {
-                                val reducedMotion = remember {
-                                    try {
-                                        Settings.Global.getFloat(
-                                            contentResolver,
-                                            Settings.Global.ANIMATOR_DURATION_SCALE,
-                                            1f
-                                        ) == 0f
-                                    } catch (_: Exception) {
-                                        false
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Surface(
+                                        shape = FloatingToolbarShape,
+                                        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.94f),
+                                        shadowElevation = 10.dp,
+                                        border = BorderStroke(
+                                            0.75.dp,
+                                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                                        ),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 8.dp, vertical = 6.dp),
+                                            horizontalArrangement = Arrangement.SpaceEvenly,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            FloatingNavItem(
+                                                icon = Icons.Default.PhotoLibrary,
+                                                label = "Photos",
+                                                selected = currentScreen is Screen.Gallery,
+                                                onClick = { currentScreen = Screen.Gallery }
+                                            )
+                                            FloatingNavItem(
+                                                icon = Icons.Default.Folder,
+                                                label = "Albums",
+                                                selected = currentScreen is Screen.Albums || currentScreen is Screen.AlbumDetail,
+                                                onClick = { currentScreen = Screen.Albums }
+                                            )
+                                            FloatingNavItem(
+                                                icon = Icons.Default.Search,
+                                                label = "Search",
+                                                selected = currentScreen is Screen.Search,
+                                                onClick = { currentScreen = Screen.Search }
+                                            )
+                                            FloatingNavItem(
+                                                icon = Icons.Default.Settings,
+                                                label = "Settings",
+                                                selected = currentScreen is Screen.Settings,
+                                                onClick = { currentScreen = Screen.Settings }
+                                            )
+                                        }
                                     }
-                                }
-                                Crossfade(
-                                    targetState = currentScreen,
-                                    animationSpec = tween(if (reducedMotion) 0 else ObscuraMotion.DurationMedium),
-                                    label = "ScreenTransition"
-                                ) { screen ->
-                                    when (screen) {
-                                        is Screen.Gallery -> {
-                                            GalleryScreen(
-                                                viewModel = galleryViewModel,
-                                                onPhotoClick = { media, list ->
-                                                    currentScreen = Screen.Viewer(media, list)
+
+                                    // Detached Circular Quick Add / Camera Button
+                                    Box {
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                                            shadowElevation = 10.dp,
+                                            modifier = Modifier
+                                                .size(54.dp)
+                                                .clip(CircleShape)
+                                                .clickable { showQuickAddMenu = true }
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Icon(
+                                                    imageVector = Icons.Default.Add,
+                                                    contentDescription = "Add or capture",
+                                                    modifier = Modifier.size(26.dp)
+                                                )
+                                            }
+                                        }
+
+                                        DropdownMenu(
+                                            expanded = showQuickAddMenu,
+                                            onDismissRequest = { showQuickAddMenu = false },
+                                            modifier = Modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                                        ) {
+                                            DropdownMenuItem(
+                                                text = { Text("Take photo or video") },
+                                                leadingIcon = {
+                                                    Icon(Icons.Default.CameraAlt, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                                                 },
-                                                onLockRequested = { currentScreen = Screen.Gallery },
-                                                onLaunchPicker = { launchPhotoPicker() },
-                                                onLaunchDocPicker = { launchDocumentPicker() },
-                                                onLaunchCamera = { currentScreen = Screen.Camera }
-                                            )
-                                        }
-                                        is Screen.Albums -> {
-                                            BackHandler { currentScreen = Screen.Gallery }
-                                            AlbumsScreen(
-                                                repository = repository,
-                                                onAlbumClick = { album -> currentScreen = Screen.AlbumDetail(album) }
-                                            )
-                                        }
-                                        is Screen.AlbumDetail -> {
-                                            BackHandler { currentScreen = Screen.Albums }
-                                            AlbumDetailScreen(
-                                                album = screen.album,
-                                                repository = repository,
-                                                onPhotoClick = { media, list -> currentScreen = Screen.Viewer(media, list) },
-                                                onBack = { currentScreen = Screen.Albums }
-                                            )
-                                        }
-                                        is Screen.Search -> {
-                                            BackHandler { currentScreen = Screen.Gallery }
-                                            SearchScreen(
-                                                repository = repository,
-                                                onPhotoClick = { media, list -> currentScreen = Screen.Viewer(media, list) }
-                                            )
-                                        }
-                                        is Screen.Viewer -> {
-                                            BackHandler { currentScreen = Screen.Gallery }
-                                            MediaViewerScreen(
-                                                media = screen.media,
-                                                mediaList = screen.sourceList,
-                                                repository = repository,
-                                                onBack = { currentScreen = Screen.Gallery }
-                                            )
-                                        }
-                                        is Screen.Camera -> {
-                                            BackHandler { currentScreen = Screen.Gallery }
-                                            PrivateCameraScreen(
-                                                cameraTempDir = repository.cameraTempDir,
-                                                onPhotoCaptured = { bytes ->
-                                                    galleryViewModel.importCapturedPhoto(bytes)
-                                                },
-                                                onVideoCaptured = { file ->
-                                                    galleryViewModel.importCapturedVideo(file)
-                                                },
-                                                onClose = { currentScreen = Screen.Gallery }
-                                            )
-                                        }
-                                        is Screen.Settings -> {
-                                            BackHandler { currentScreen = Screen.Gallery }
-                                            SettingsScreen(
-                                                preferences = preferences,
-                                                onBack = { currentScreen = Screen.Gallery },
-                                                onLockRequested = { currentScreen = Screen.Gallery },
-                                                onOpenIntruderLogs = { currentScreen = Screen.IntruderLogs },
-                                                onOpenBackupRestore = { currentScreen = Screen.BackupRestore },
-                                                onBiometricEnroll = { vmkCopy, onDone ->
-                                                    launchBiometricEnrollment(vmkCopy, onDone)
-                                                },
-                                                onBiometricDisable = {
-                                                    preferences.isBiometricsEnabled = false
-                                                    preferences.isBiometricHardwareBound = false
-                                                    preferences.wrappedBiometricKey = null
-                                                    preferences.biometricIv = null
-                                                    try {
-                                                        keystoreManager.deleteKey()
-                                                    } catch (_: Exception) {}
+                                                onClick = {
+                                                    showQuickAddMenu = false
+                                                    currentScreen = Screen.Camera
                                                 }
                                             )
-                                        }
-                                        is Screen.IntruderLogs -> {
-                                            BackHandler { currentScreen = Screen.Settings }
-                                            IntruderLogsScreen(
-                                                repository = repository,
-                                                onBack = { currentScreen = Screen.Settings }
+                                            DropdownMenuItem(
+                                                text = { Text("Import from gallery") },
+                                                leadingIcon = {
+                                                    Icon(Icons.Default.PhotoLibrary, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                                },
+                                                onClick = {
+                                                    showQuickAddMenu = false
+                                                    launchPhotoPicker()
+                                                }
                                             )
-                                        }
-                                        is Screen.BackupRestore -> {
-                                            BackHandler { currentScreen = Screen.Settings }
-                                            BackupRestoreScreen(
-                                                isRestoreOnly = false,
-                                                onRestoredAndUnlocked = { currentScreen = Screen.Gallery },
-                                                onBack = { currentScreen = Screen.Settings }
-                                            )
-                                        }
-                                        else -> {
-                                            GalleryScreen(
-                                                viewModel = galleryViewModel,
-                                                onPhotoClick = { media, list -> currentScreen = Screen.Viewer(media, list) },
-                                                onLockRequested = { currentScreen = Screen.Gallery },
-                                                onLaunchPicker = { launchPhotoPicker() },
-                                                onLaunchDocPicker = { launchDocumentPicker() },
-                                                onLaunchCamera = { currentScreen = Screen.Camera }
+                                            DropdownMenuItem(
+                                                text = { Text("Choose from files") },
+                                                leadingIcon = {
+                                                    Icon(Icons.Default.Folder, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                                },
+                                                onClick = {
+                                                    showQuickAddMenu = false
+                                                    launchDocumentPicker()
+                                                }
                                             )
                                         }
                                     }
@@ -621,5 +770,48 @@ class MainActivity : FragmentActivity() {
             .build()
 
         prompt.authenticate(promptInfo, cryptoObject)
+    }
+}
+
+@Composable
+private fun FloatingNavItem(
+    icon: ImageVector,
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    val containerColor = if (selected) {
+        MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+    } else {
+        Color.Transparent
+    }
+    val contentColor = if (selected) {
+        MaterialTheme.colorScheme.primary
+    } else {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    }
+
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+        modifier = Modifier
+            .clip(FloatingToolbarShape)
+            .background(containerColor)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 6.dp)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = label,
+            tint = contentColor,
+            modifier = Modifier.size(20.dp)
+        )
+        Spacer(modifier = Modifier.height(2.dp))
+        Text(
+            text = label,
+            fontSize = 10.sp,
+            color = contentColor,
+            maxLines = 1
+        )
     }
 }

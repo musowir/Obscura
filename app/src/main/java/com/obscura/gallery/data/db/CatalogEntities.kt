@@ -16,7 +16,9 @@ data class MediaRecord(
     val addedAt: Long,
     val sizeBytes: Long,
     val isFavorite: Boolean = false,
-    val deletedAt: Long? = null // null if active, timestamp if recently deleted
+    val deletedAt: Long? = null, // null if active, timestamp if recently deleted
+    val tags: String = "",
+    val notes: String = ""
 )
 
 data class AlbumRecord(

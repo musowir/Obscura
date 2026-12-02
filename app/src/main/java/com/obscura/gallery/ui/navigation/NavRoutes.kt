@@ -12,6 +12,7 @@ sealed class Screen {
         val media: EncryptedMedia,
         val sourceList: List<EncryptedMedia> = listOf(media)
     ) : Screen()
+    data class Editor(val media: EncryptedMedia) : Screen()
     object Search : Screen()
     object Settings : Screen()
     object Camera : Screen()

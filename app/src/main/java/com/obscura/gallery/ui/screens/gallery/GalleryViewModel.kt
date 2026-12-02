@@ -28,6 +28,19 @@ import java.io.File
 import java.io.FileInputStream
 import java.io.InputStream
 
+enum class GallerySortOrder(val label: String) {
+    NEWEST("Newest first"),
+    OLDEST("Oldest first"),
+    LARGEST("Largest first")
+}
+
+enum class GalleryMediaFilter(val label: String) {
+    ALL("All"),
+    PHOTOS("Photos"),
+    VIDEOS("Videos"),
+    FAVORITES("Favorites")
+}
+
 class GalleryViewModel(application: Application) : AndroidViewModel(application) {
 
     private val app = application as ObscuraApp
@@ -42,6 +55,18 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
 
     private val _gridColumns = MutableStateFlow(preferences.gridColumns)
     val gridColumns: StateFlow<Int> = _gridColumns.asStateFlow()
+
+    private val _sortOrder = MutableStateFlow(
+        try {
+            GallerySortOrder.valueOf(preferences.sortOrder)
+        } catch (_: Exception) {
+            GallerySortOrder.NEWEST
+        }
+    )
+    val sortOrder: StateFlow<GallerySortOrder> = _sortOrder.asStateFlow()
+
+    private val _mediaFilter = MutableStateFlow(GalleryMediaFilter.ALL)
+    val mediaFilter: StateFlow<GalleryMediaFilter> = _mediaFilter.asStateFlow()
 
     private val _searchQuery = MutableStateFlow("")
     val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
@@ -66,23 +91,38 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
         .map { it.isNotEmpty() }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
 
-    // Filtered media list based on album selection and search query
+    // Filtered & sorted media list
     val filteredMedia: StateFlow<List<EncryptedMedia>> = combine(
         mediaList,
         _selectedAlbumId,
-        _searchQuery
-    ) { list, albumId, query ->
-        list.filter { item ->
+        _searchQuery,
+        _mediaFilter,
+        _sortOrder
+    ) { list, albumId, query, filter, sort ->
+        val filtered = list.filter { item ->
             val matchesAlbum = when (albumId) {
                 null, EncryptedMedia.DEFAULT_ALBUM_ID -> true
                 EncryptedMedia.FAVORITES_ALBUM_ID -> item.isFavorite
                 else -> item.albumId == albumId
             }
+            val matchesFilter = when (filter) {
+                GalleryMediaFilter.ALL -> true
+                GalleryMediaFilter.PHOTOS -> !item.isVideo
+                GalleryMediaFilter.VIDEOS -> item.isVideo
+                GalleryMediaFilter.FAVORITES -> item.isFavorite
+            }
             val matchesQuery = if (query.isBlank()) true else {
                 item.mimeType.contains(query, ignoreCase = true) ||
-                        item.blobFileName.contains(query, ignoreCase = true)
+                    item.notes.contains(query, ignoreCase = true) ||
+                    item.tags.any { it.contains(query, ignoreCase = true) } ||
+                    item.blobFileName.contains(query, ignoreCase = true)
             }
-            matchesAlbum && matchesQuery
+            matchesAlbum && matchesFilter && matchesQuery
+        }
+        when (sort) {
+            GallerySortOrder.NEWEST -> filtered.sortedByDescending { it.dateAdded }
+            GallerySortOrder.OLDEST -> filtered.sortedBy { it.dateAdded }
+            GallerySortOrder.LARGEST -> filtered.sortedByDescending { it.sizeBytes }
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
@@ -94,6 +134,15 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
         val clamped = cols.coerceIn(2, 6)
         _gridColumns.value = clamped
         preferences.gridColumns = clamped
+    }
+
+    fun setSortOrder(order: GallerySortOrder) {
+        _sortOrder.value = order
+        preferences.sortOrder = order.name
+    }
+
+    fun setMediaFilter(filter: GalleryMediaFilter) {
+        _mediaFilter.value = filter
     }
 
     fun setSearchQuery(query: String) {
@@ -112,6 +161,14 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
             current.add(id)
         }
         _selectedMediaIds.value = current
+    }
+
+    fun setSelection(ids: Set<String>) {
+        _selectedMediaIds.value = ids
+    }
+
+    fun selectAll(ids: Collection<String>) {
+        _selectedMediaIds.value = ids.toSet()
     }
 
     fun clearSelection() {

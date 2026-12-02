@@ -1,5 +1,6 @@
 package com.obscura.gallery.ui.screens.search
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -12,13 +13,16 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.StickyNote2
 import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.FilterChip
@@ -26,8 +30,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -38,12 +40,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.obscura.gallery.data.model.EncryptedMedia
 import com.obscura.gallery.data.repository.VaultRepository
 import com.obscura.gallery.ui.components.EncryptedThumbnail
 import com.obscura.gallery.ui.designsystem.ControlShape
+import com.obscura.gallery.ui.designsystem.FunctionalFavoriteDark
 import com.obscura.gallery.ui.designsystem.PhotoTileShape
+import com.obscura.gallery.ui.designsystem.TabularFigures
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -53,6 +58,9 @@ enum class SearchFilter(val label: String) {
     PHOTOS("Photos"),
     VIDEOS("Videos"),
     FAVORITES("Favorites"),
+    ANNOTATED("Notes & tags"),
+    PORTRAIT("Portrait"),
+    LANDSCAPE("Landscape"),
     JPEG("JPEG"),
     PNG("PNG")
 }
@@ -69,93 +77,114 @@ fun SearchScreen(
     val monthFormat = remember { SimpleDateFormat("MMMM yyyy", Locale.getDefault()) }
 
     val filteredList = remember(mediaList, searchQuery, selectedFilter) {
+        val cleanQuery = searchQuery.trim().removePrefix("#")
         mediaList.filter { media ->
             val matchesFilter = when (selectedFilter) {
                 SearchFilter.ALL -> true
                 SearchFilter.PHOTOS -> !media.isVideo
                 SearchFilter.VIDEOS -> media.isVideo
                 SearchFilter.FAVORITES -> media.isFavorite
+                SearchFilter.ANNOTATED -> media.notes.isNotEmpty() || media.tags.isNotEmpty()
+                SearchFilter.PORTRAIT -> media.height > media.width && media.width > 0
+                SearchFilter.LANDSCAPE -> media.width > media.height && media.height > 0
                 SearchFilter.JPEG -> media.mimeType.contains("jpeg", ignoreCase = true) || media.mimeType.contains("jpg", ignoreCase = true)
                 SearchFilter.PNG -> media.mimeType.contains("png", ignoreCase = true)
             }
 
-            val matchesQuery = if (searchQuery.isBlank()) {
+            val matchesQuery = if (cleanQuery.isBlank()) {
                 true
             } else {
                 val monthStr = monthFormat.format(Date(media.dateAdded))
                 val kind = if (media.isVideo) "video" else "photo"
-                media.mimeType.contains(searchQuery, ignoreCase = true) ||
-                    kind.contains(searchQuery, ignoreCase = true) ||
-                    monthStr.contains(searchQuery, ignoreCase = true) ||
-                    "${media.width}x${media.height}".contains(searchQuery, ignoreCase = true)
+                val orientation = when {
+                    media.height > media.width && media.width > 0 -> "portrait"
+                    media.width > media.height && media.height > 0 -> "landscape"
+                    else -> ""
+                }
+                val is4k = maxOf(media.width, media.height) >= 3840
+                val isHd = maxOf(media.width, media.height) >= 1280
+                media.notes.contains(cleanQuery, ignoreCase = true) ||
+                    media.tags.any { it.contains(cleanQuery, ignoreCase = true) } ||
+                    media.mimeType.contains(cleanQuery, ignoreCase = true) ||
+                    kind.contains(cleanQuery, ignoreCase = true) ||
+                    orientation.contains(cleanQuery, ignoreCase = true) ||
+                    (is4k && cleanQuery.equals("4k", ignoreCase = true)) ||
+                    (isHd && cleanQuery.equals("hd", ignoreCase = true)) ||
+                    (media.isFavorite && cleanQuery.contains("fav", ignoreCase = true)) ||
+                    monthStr.contains(cleanQuery, ignoreCase = true) ||
+                    "${media.width}x${media.height}".contains(cleanQuery, ignoreCase = true)
             }
 
             matchesFilter && matchesQuery
         }
     }
 
-    Scaffold(
-        modifier = modifier.fillMaxSize(),
-        containerColor = MaterialTheme.colorScheme.background,
-        topBar = {
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                color = MaterialTheme.colorScheme.background
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 14.dp)
-                ) {
-                    Text(
-                        text = "Search",
-                        style = MaterialTheme.typography.headlineMedium,
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .statusBarsPadding()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 14.dp)
+        ) {
+            Text(
+                text = "Search",
+                style = MaterialTheme.typography.headlineMedium,
+                color = MaterialTheme.colorScheme.onBackground
+            )
 
-                    Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(12.dp))
 
-                    OutlinedTextField(
-                        value = searchQuery,
-                        onValueChange = { searchQuery = it },
-                        placeholder = { Text("Month, format, resolution, video...") },
-                        leadingIcon = {
-                            Icon(Icons.Default.Search, contentDescription = null)
-                        },
-                        trailingIcon = {
-                            if (searchQuery.isNotEmpty()) {
-                                IconButton(onClick = { searchQuery = "" }) {
-                                    Icon(Icons.Default.Clear, contentDescription = "Clear")
-                                }
-                            }
-                        },
-                        singleLine = true,
-                        shape = ControlShape,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-
-                    Spacer(modifier = Modifier.height(10.dp))
-
-                    LazyRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        items(SearchFilter.values()) { filter ->
-                            FilterChip(
-                                selected = selectedFilter == filter,
-                                onClick = { selectedFilter = filter },
-                                label = { Text(filter.label) }
-                            )
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = { searchQuery = it },
+                placeholder = { Text("Notes, #tags, month, 4K, portrait...") },
+                leadingIcon = {
+                    Icon(Icons.Default.Search, contentDescription = null)
+                },
+                trailingIcon = {
+                    if (searchQuery.isNotEmpty()) {
+                        IconButton(onClick = { searchQuery = "" }) {
+                            Icon(Icons.Default.Clear, contentDescription = "Clear")
                         }
                     }
+                },
+                singleLine = true,
+                shape = ControlShape,
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(SearchFilter.entries) { filter ->
+                    FilterChip(
+                        selected = selectedFilter == filter,
+                        onClick = { selectedFilter = filter },
+                        label = { Text(filter.label) }
+                    )
                 }
             }
+
+            Spacer(modifier = Modifier.height(6.dp))
+
+            Text(
+                text = "${filteredList.size} matching items",
+                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = TabularFigures),
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
-    ) { innerPadding ->
+
         if (filteredList.isEmpty()) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(innerPadding),
+                    .padding(bottom = 96.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -176,10 +205,8 @@ fun SearchScreen(
         } else {
             LazyVerticalGrid(
                 columns = GridCells.Fixed(3),
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding),
-                contentPadding = PaddingValues(4.dp),
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(start = 4.dp, end = 4.dp, top = 4.dp, bottom = 112.dp),
                 horizontalArrangement = Arrangement.spacedBy(3.dp),
                 verticalArrangement = Arrangement.spacedBy(3.dp)
             ) {
@@ -196,6 +223,28 @@ fun SearchScreen(
                             repository = repository,
                             modifier = Modifier.fillMaxSize()
                         )
+                        if (item.notes.isNotEmpty() || item.tags.isNotEmpty()) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.StickyNote2,
+                                contentDescription = null,
+                                tint = Color.White.copy(alpha = 0.85f),
+                                modifier = Modifier
+                                    .align(Alignment.BottomStart)
+                                    .padding(6.dp)
+                                    .size(14.dp)
+                            )
+                        }
+                        if (item.isFavorite) {
+                            Icon(
+                                imageVector = Icons.Default.Favorite,
+                                contentDescription = null,
+                                tint = FunctionalFavoriteDark,
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .padding(6.dp)
+                                    .size(14.dp)
+                            )
+                        }
                     }
                 }
             }

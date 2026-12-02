@@ -12,9 +12,11 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
@@ -22,6 +24,7 @@ import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -35,7 +38,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
@@ -54,10 +60,16 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.RestoreFromTrash
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material.icons.rounded.Slideshow
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -84,6 +96,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
@@ -122,31 +135,55 @@ fun MediaViewerScreen(
     repository: VaultRepository,
     onBack: () -> Unit,
     mediaList: List<EncryptedMedia> = listOf(media),
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onEdit: (EncryptedMedia) -> Unit = {}
 ) {
     val context = LocalContext.current
     val preferences = (context.applicationContext as ObscuraApp).preferences
     val scope = rememberCoroutineScope()
     val albums by repository.albums.collectAsState()
+    val liveMedia by repository.mediaList.collectAsState()
+    val liveDeleted by repository.recentlyDeletedList.collectAsState()
     val snackbarHostState = remember { SnackbarHostState() }
 
-    val itemsList = remember(mediaList, media.id) {
-        if (mediaList.any { it.id == media.id }) mediaList else listOf(media)
+    val itemsList = remember(mediaList, liveMedia, liveDeleted, media.id) {
+        val liveById = (liveMedia + liveDeleted).associateBy { it.id }
+        val base = if (mediaList.any { it.id == media.id }) mediaList else listOf(media)
+        base.map { item -> liveById[item.id] ?: item }
     }
-    val initialIndex = remember(itemsList, media.id) {
+    val initialIndex = remember(media.id) {
         itemsList.indexOfFirst { it.id == media.id }.coerceAtLeast(0)
     }
     val pagerState = rememberPagerState(initialPage = initialIndex) { itemsList.size }
+    val filmstripListState = rememberLazyListState()
     val currentMedia = itemsList.getOrElse(pagerState.currentPage) { media }
 
     var showHud by remember { mutableStateOf(true) }
     var showMetadataSheet by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var showAlbumPicker by remember { mutableStateOf(false) }
+    var showOverflowMenu by remember { mutableStateOf(false) }
+    var isSlideshowActive by remember { mutableStateOf(false) }
     var isCurrentZoomed by remember { mutableStateOf(false) }
     var dismissDragOffsetY by remember { mutableFloatStateOf(0f) }
 
     val dateFormat = remember { SimpleDateFormat("MMM d, yyyy", Locale.getDefault()) }
+
+    LaunchedEffect(pagerState.currentPage) {
+        if (itemsList.size > 1) {
+            filmstripListState.animateScrollToItem(
+                index = (pagerState.currentPage - 2).coerceAtLeast(0)
+            )
+        }
+    }
+
+    LaunchedEffect(isSlideshowActive, pagerState.currentPage, itemsList.size) {
+        if (isSlideshowActive && itemsList.size > 1) {
+            delay(3500L)
+            val nextPage = (pagerState.currentPage + 1) % itemsList.size
+            pagerState.animateScrollToPage(nextPage)
+        }
+    }
 
     val exportLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument(currentMedia.mimeType)
@@ -224,22 +261,31 @@ fun MediaViewerScreen(
                 }
             }
 
-            // Top Translucent HUD
+            // Top Gradient Scrim HUD
             AnimatedVisibility(
                 visible = showHud,
                 enter = fadeIn(),
                 exit = fadeOut(),
                 modifier = Modifier.align(Alignment.TopCenter)
             ) {
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    color = Color.Black.copy(alpha = 0.65f)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    Color.Black.copy(alpha = 0.78f),
+                                    Color.Black.copy(alpha = 0.35f),
+                                    Color.Transparent
+                                )
+                            )
+                        )
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .statusBarsPadding()
-                            .padding(horizontal = 8.dp, vertical = 8.dp),
+                            .padding(horizontal = 8.dp, vertical = 10.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -259,45 +305,126 @@ fun MediaViewerScreen(
                             )
                             if (itemsList.size > 1) {
                                 Text(
-                                    text = "${pagerState.currentPage + 1} / ${itemsList.size}",
+                                    text = if (isSlideshowActive) {
+                                        "Slideshow · ${pagerState.currentPage + 1} / ${itemsList.size}"
+                                    } else {
+                                        "${pagerState.currentPage + 1} / ${itemsList.size}"
+                                    },
                                     style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = TabularFigures),
-                                    color = Color.White.copy(alpha = 0.7f)
+                                    color = if (isSlideshowActive) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.75f)
                                 )
                             }
                         }
 
-                        IconButton(onClick = { showMetadataSheet = true }) {
-                            Icon(
-                                imageVector = Icons.Default.Info,
-                                contentDescription = "Details",
-                                tint = Color.White
-                            )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (itemsList.size > 1 && currentMedia.deletedAt == null) {
+                                IconButton(onClick = { isSlideshowActive = !isSlideshowActive }) {
+                                    Icon(
+                                        imageVector = if (isSlideshowActive) Icons.Default.Pause else Icons.Rounded.Slideshow,
+                                        contentDescription = if (isSlideshowActive) "Pause slideshow" else "Start slideshow",
+                                        tint = if (isSlideshowActive) MaterialTheme.colorScheme.primary else Color.White
+                                    )
+                                }
+                            }
+                            IconButton(onClick = { showMetadataSheet = true }) {
+                                Icon(
+                                    imageVector = Icons.Default.Info,
+                                    contentDescription = "Details",
+                                    tint = Color.White
+                                )
+                            }
+                            if (currentMedia.deletedAt == null &&
+                                currentMedia.albumId != EncryptedMedia.DEFAULT_ALBUM_ID &&
+                                currentMedia.albumId != EncryptedMedia.FAVORITES_ALBUM_ID
+                            ) {
+                                Box {
+                                    IconButton(onClick = { showOverflowMenu = true }) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.MoreVert,
+                                            contentDescription = "More options",
+                                            tint = Color.White
+                                        )
+                                    }
+                                    DropdownMenu(
+                                        expanded = showOverflowMenu,
+                                        onDismissRequest = { showOverflowMenu = false }
+                                    ) {
+                                        DropdownMenuItem(
+                                            text = { Text("Set as album cover") },
+                                            leadingIcon = {
+                                                Icon(Icons.Rounded.PhotoLibrary, contentDescription = null)
+                                            },
+                                            onClick = {
+                                                showOverflowMenu = false
+                                                scope.launch {
+                                                    repository.setAlbumCover(currentMedia.albumId, currentMedia.id)
+                                                    snackbarHostState.showSnackbar("Album cover updated")
+                                                }
+                                            }
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
             }
 
-            // Bottom Action Bar
+            // Bottom Gradient Scrim + Interactive Filmstrip + Action Bar
             AnimatedVisibility(
                 visible = showHud,
                 enter = fadeIn(),
                 exit = fadeOut(),
                 modifier = Modifier.align(Alignment.BottomCenter)
             ) {
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    color = Color.Black.copy(alpha = 0.72f)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    Color.Transparent,
+                                    Color.Black.copy(alpha = 0.55f),
+                                    Color.Black.copy(alpha = 0.88f)
+                                )
+                            )
+                        )
+                        .navigationBarsPadding()
                 ) {
+                    if (itemsList.size > 1) {
+                        LazyRow(
+                            state = filmstripListState,
+                            contentPadding = PaddingValues(horizontal = 20.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 12.dp, bottom = 6.dp)
+                        ) {
+                            itemsIndexed(itemsList, key = { _, item -> item.id }) { index, stripItem ->
+                                FilmstripThumbnail(
+                                    media = stripItem,
+                                    repository = repository,
+                                    isSelected = index == pagerState.currentPage,
+                                    onClick = {
+                                        isSlideshowActive = false
+                                        scope.launch {
+                                            pagerState.animateScrollToPage(index)
+                                        }
+                                    }
+                                )
+                            }
+                        }
+                    }
+
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .navigationBarsPadding()
-                            .padding(horizontal = 24.dp, vertical = 10.dp),
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
                         horizontalArrangement = Arrangement.SpaceAround,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         if (currentMedia.deletedAt != null) {
-                            // Restore from Recently Deleted
                             IconButton(onClick = {
                                 scope.launch {
                                     repository.restoreMedia(currentMedia)
@@ -312,18 +439,30 @@ fun MediaViewerScreen(
                             }
                         } else {
                             // Favorite Toggle
-                            var favState by remember(currentMedia.id) { mutableStateOf(currentMedia.isFavorite) }
                             IconButton(onClick = {
-                                favState = !favState
                                 scope.launch {
                                     repository.toggleFavorite(currentMedia.id)
                                 }
                             }) {
                                 Icon(
-                                    imageVector = if (favState) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                                    imageVector = if (currentMedia.isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
                                     contentDescription = "Favorite",
-                                    tint = if (favState) FunctionalFavoriteDark else Color.White
+                                    tint = if (currentMedia.isFavorite) FunctionalFavoriteDark else Color.White
                                 )
+                            }
+
+                            // Edit Photo (Images only)
+                            if (!currentMedia.isVideo) {
+                                IconButton(onClick = {
+                                    isSlideshowActive = false
+                                    onEdit(currentMedia)
+                                }) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Edit,
+                                        contentDescription = "Edit photo",
+                                        tint = Color.White
+                                    )
+                                }
                             }
 
                             // Move to Album
@@ -368,7 +507,13 @@ fun MediaViewerScreen(
             if (showMetadataSheet) {
                 MetadataSheet(
                     media = currentMedia,
-                    onDismiss = { showMetadataSheet = false }
+                    onDismiss = { showMetadataSheet = false },
+                    onSaveAnnotation = { newNotes, newTags ->
+                        scope.launch {
+                            repository.updateMediaAnnotation(currentMedia.id, newNotes, newTags)
+                            snackbarHostState.showSnackbar("Private details updated")
+                        }
+                    }
                 )
             }
 
@@ -847,4 +992,44 @@ private fun formatVideoTime(ms: Int): String {
     val mins = totalSec / 60
     val secs = totalSec % 60
     return "%d:%02d".format(mins, secs)
+}
+
+@Composable
+private fun FilmstripThumbnail(
+    media: EncryptedMedia,
+    repository: VaultRepository,
+    isSelected: Boolean,
+    onClick: () -> Unit
+) {
+    var thumb by remember(media.id) { mutableStateOf<Bitmap?>(null) }
+
+    LaunchedEffect(media.id) {
+        thumb = repository.getThumbnail(media)
+    }
+
+    val boxSize = if (isSelected) 50.dp else 42.dp
+    Box(
+        modifier = Modifier
+            .size(boxSize)
+            .clip(RoundedCornerShape(8.dp))
+            .background(Color.White.copy(alpha = 0.08f))
+            .then(
+                if (isSelected) {
+                    Modifier.border(2.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(8.dp))
+                } else {
+                    Modifier
+                }
+            )
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        if (thumb != null) {
+            Image(
+                bitmap = thumb!!.asImageBitmap(),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+    }
 }

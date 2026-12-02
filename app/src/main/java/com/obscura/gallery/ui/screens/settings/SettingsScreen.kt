@@ -6,6 +6,7 @@ import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -17,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -43,12 +45,12 @@ import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -85,6 +87,7 @@ import com.obscura.gallery.crypto.SecureMemory
 import com.obscura.gallery.data.model.VaultSession
 import com.obscura.gallery.data.repository.VaultPreferences
 import com.obscura.gallery.ui.components.DebugLogsDialog
+import com.obscura.gallery.ui.designsystem.AlbumTileShape
 import com.obscura.gallery.ui.designsystem.ControlShape
 import com.obscura.gallery.ui.designsystem.TabularFigures
 import com.obscura.gallery.ui.designsystem.ThemeMode
@@ -151,329 +154,330 @@ fun SettingsScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
-    Scaffold(
-        modifier = modifier.fillMaxSize(),
-        containerColor = MaterialTheme.colorScheme.background,
-        snackbarHost = { SnackbarHost(snackbarHostState) },
-        topBar = {
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                color = MaterialTheme.colorScheme.background
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .statusBarsPadding()
+    ) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 8.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    IconButton(onClick = onBack) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Back",
-                            tint = MaterialTheme.colorScheme.onBackground
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(
-                        text = "Settings",
-                        style = MaterialTheme.typography.titleLarge,
-                        color = MaterialTheme.colorScheme.onBackground
+                IconButton(onClick = onBack) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "Back",
+                        tint = MaterialTheme.colorScheme.onBackground
                     )
                 }
+                Spacer(modifier = Modifier.width(4.dp))
+                Text(
+                    text = "Settings",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.onBackground
+                )
             }
-        }
-    ) { innerPadding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            // Plain-language security status card per Agent Brief §6.5
-            Surface(
-                shape = ControlShape,
-                color = MaterialTheme.colorScheme.surfaceContainer,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                modifier = Modifier.fillMaxWidth()
+
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 112.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Row(
-                    modifier = Modifier.padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                // Plain-language security status header
+                Surface(
+                    shape = AlbumTileShape,
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.Shield,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(28.dp)
+                    Row(
+                        modifier = Modifier.padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Shield,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(28.dp)
+                        )
+                        Spacer(modifier = Modifier.width(14.dp))
+                        Column {
+                            Text(
+                                text = "Protected vault active",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = "Locked when you leave the app. $securityLevelSummary in use. No network access.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+
+                // Security Group (M3 Inset Grouped List)
+                SettingsGroupHeader("Security")
+                SettingsGroupContainer {
+                    SettingsActionRow(
+                        icon = Icons.Default.Password,
+                        title = "Change vault passcode",
+                        description = "Re-wraps the key slot without re-encrypting stored media.",
+                        onClick = { showChangePasscodeDialog = true }
                     )
-                    Spacer(modifier = Modifier.width(14.dp))
-                    Column {
+                    GroupDivider()
+                    SettingsToggleRow(
+                        icon = Icons.Default.Fingerprint,
+                        title = "Biometric unlock",
+                        description = "Bind vault unlock key to device biometric hardware.",
+                        checked = isBiometrics,
+                        onCheckedChange = { enabled ->
+                            if (!isDecoy) {
+                                if (enabled) {
+                                    val vmk = VaultSessionManager.keyMaterial?.withVmk { it.clone() }
+                                    if (vmk != null) {
+                                        onBiometricEnroll(vmk) { success ->
+                                            SecureMemory.wipe(vmk)
+                                            isBiometrics = success
+                                            if (!success) {
+                                                scope.launch {
+                                                    snackbarHostState.showSnackbar("Biometric enrollment not completed")
+                                                }
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    onBiometricDisable()
+                                    isBiometrics = false
+                                }
+                            } else {
+                                isBiometrics = enabled
+                            }
+                        }
+                    )
+                    GroupDivider()
+                    SettingsTimeoutSelector(
+                        selectedSeconds = autoLockSecs,
+                        onSelectSeconds = {
+                            autoLockSecs = it
+                            preferences.autoLockTimeoutSeconds = it
+                        }
+                    )
+
+                    if (!isDecoy) {
+                        GroupDivider()
+                        SettingsActionRow(
+                            icon = Icons.Default.Pin,
+                            title = "Decoy vault passcode",
+                            description = "Configure a separate passcode that opens an isolated secondary vault.",
+                            onClick = { showDecoyDialog = true }
+                        )
+                        GroupDivider()
+                        SettingsToggleRow(
+                            icon = Icons.Default.CameraFront,
+                            title = "Break-in detection",
+                            description = "Captures an encrypted front-camera frame after $breakInThreshold failed attempts.",
+                            checked = isBreakInEnabled,
+                            onCheckedChange = { enabled ->
+                                if (enabled) {
+                                    val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
+                                        PackageManager.PERMISSION_GRANTED
+                                    if (granted) {
+                                        isBreakInEnabled = true
+                                        preferences.isBreakInDetectionEnabled = true
+                                    } else {
+                                        cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                                    }
+                                } else {
+                                    isBreakInEnabled = false
+                                    preferences.isBreakInDetectionEnabled = false
+                                }
+                            }
+                        )
+                        if (isBreakInEnabled) {
+                            GroupDivider()
+                            SettingsThresholdSelector(
+                                threshold = breakInThreshold,
+                                onSelect = {
+                                    breakInThreshold = it
+                                    preferences.breakInThreshold = it
+                                }
+                            )
+                        }
+                        GroupDivider()
+                        SettingsActionRow(
+                            icon = Icons.Default.Key,
+                            title = "Break-in log",
+                            description = "Inspect sealed break-in captures encrypted under your primary key.",
+                            onClick = onOpenIntruderLogs
+                        )
+                    }
+                }
+
+                // Privacy Group
+                SettingsGroupHeader("Privacy")
+                SettingsGroupContainer {
+                    SettingsToggleRow(
+                        icon = Icons.Default.VisibilityOff,
+                        title = "Screen privacy",
+                        description = "Hides content in recent apps and blocks system screenshots.",
+                        checked = isAntiScreenshot,
+                        onCheckedChange = {
+                            isAntiScreenshot = it
+                            preferences.isAntiScreenshotEnabled = it
+                        }
+                    )
+                    GroupDivider()
+                    SettingsToggleRow(
+                        icon = Icons.Default.DeleteSweep,
+                        title = "Move on import",
+                        description = "Ask system to remove original gallery items after verified encryption.",
+                        checked = isMoveMode,
+                        onCheckedChange = {
+                            isMoveMode = it
+                            preferences.isMoveModeEnabled = it
+                        }
+                    )
+                    GroupDivider()
+                    SettingsToggleRow(
+                        icon = Icons.Default.PhotoFilter,
+                        title = "Strip metadata on export",
+                        description = "Removes EXIF location, camera model, and comments when exporting.",
+                        checked = isExifStrip,
+                        onCheckedChange = {
+                            isExifStrip = it
+                            preferences.isExifStripOnExport = it
+                        }
+                    )
+                }
+
+                // Storage & Backup Group
+                SettingsGroupHeader("Storage")
+                SettingsGroupContainer {
+                    SettingsActionRow(
+                        icon = Icons.Default.Backup,
+                        title = "Encrypted backup & recovery",
+                        description = "Export an authenticated archive with a one-time recovery key or restore.",
+                        onClick = onOpenBackupRestore
+                    )
+                }
+
+                // Appearance Group
+                SettingsGroupHeader("Appearance")
+                SettingsGroupContainer {
+                    SettingsActionRow(
+                        icon = Icons.Default.Contrast,
+                        title = "Theme",
+                        description = when (themeMode) {
+                            ThemeMode.LIGHT -> "Light"
+                            ThemeMode.DARK -> "Dark"
+                            ThemeMode.TRUE_DARK -> "True black (OLED)"
+                        },
+                        onClick = { showThemeDialog = true }
+                    )
+
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        GroupDivider()
+                        SettingsToggleRow(
+                            icon = Icons.Default.ColorLens,
+                            title = "Dynamic color",
+                            description = "Adapts palette to your wallpaper colors.",
+                            checked = dynamicColor,
+                            onCheckedChange = {
+                                preferences.isDynamicColorEnabled = it
+                            }
+                        )
+                    }
+
+                    GroupDivider()
+                    SettingsActionRow(
+                        icon = Icons.Default.Apps,
+                        title = "App launcher icon",
+                        description = "${currentAlias.displayTitle} — ${currentAlias.subtitle}",
+                        onClick = { showAliasDialog = true }
+                    )
+                }
+
+                // About / Diagnostics
+                SettingsGroupHeader("About")
+                SettingsGroupContainer {
+                    Column(modifier = Modifier.padding(16.dp)) {
                         Text(
-                            text = "Protected vault active",
+                            text = "Obscura ${BuildConfig.VERSION_NAME}",
                             style = MaterialTheme.typography.titleSmall,
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
-                            text = "Locked when you leave the app. $securityLevelSummary in use. No network access.",
+                            text = "Offline encrypted media vault. AES-256-GCM segmented containers, Argon2id key slots, SQLCipher catalog.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
+                    if (BuildConfig.DEBUG) {
+                        GroupDivider()
+                        SettingsActionRow(
+                            icon = Icons.Default.BugReport,
+                            title = "Debug logs",
+                            description = "Inspect runtime trace logs or save to file.",
+                            onClick = { showDebugLogsDialog = true }
+                        )
+                    }
                 }
-            }
 
-            // Security Group
-            SettingsGroupHeader("Security")
-
-            SettingsActionRow(
-                icon = Icons.Default.Password,
-                title = "Change vault passcode",
-                description = "Re-wraps the key slot without re-encrypting stored media.",
-                onClick = { showChangePasscodeDialog = true }
-            )
-
-            SettingsToggleRow(
-                icon = Icons.Default.Fingerprint,
-                title = "Biometric unlock",
-                description = "Bind vault unlock key to device biometric hardware.",
-                checked = isBiometrics,
-                onCheckedChange = { enabled ->
-                    if (!isDecoy) {
-                        if (enabled) {
-                            val vmk = VaultSessionManager.keyMaterial?.withVmk { it.clone() }
-                            if (vmk != null) {
-                                onBiometricEnroll(vmk) { success ->
-                                    SecureMemory.wipe(vmk)
-                                    isBiometrics = success
-                                    if (!success) {
-                                        scope.launch {
-                                            snackbarHostState.showSnackbar("Biometric enrollment not completed")
-                                        }
-                                    }
-                                }
-                            }
-                        } else {
-                            onBiometricDisable()
-                            isBiometrics = false
+                // Lock Action
+                Surface(
+                    shape = AlbumTileShape,
+                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.25f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.45f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(AlbumTileShape)
+                        .clickable {
+                            VaultSession.lock(force = true)
+                            onLockRequested()
                         }
-                    } else {
-                        isBiometrics = enabled
-                    }
-                }
-            )
-
-            SettingsTimeoutSelector(
-                selectedSeconds = autoLockSecs,
-                onSelectSeconds = {
-                    autoLockSecs = it
-                    preferences.autoLockTimeoutSeconds = it
-                }
-            )
-
-            if (!isDecoy) {
-                SettingsActionRow(
-                    icon = Icons.Default.Pin,
-                    title = "Decoy vault passcode",
-                    description = "Configure a separate passcode that opens an isolated secondary vault.",
-                    onClick = { showDecoyDialog = true }
-                )
-
-                SettingsToggleRow(
-                    icon = Icons.Default.CameraFront,
-                    title = "Break-in detection",
-                    description = "Captures an encrypted front-camera frame after $breakInThreshold failed attempts.",
-                    checked = isBreakInEnabled,
-                    onCheckedChange = { enabled ->
-                        if (enabled) {
-                            val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
-                                PackageManager.PERMISSION_GRANTED
-                            if (granted) {
-                                isBreakInEnabled = true
-                                preferences.isBreakInDetectionEnabled = true
-                            } else {
-                                cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
-                            }
-                        } else {
-                            isBreakInEnabled = false
-                            preferences.isBreakInDetectionEnabled = false
-                        }
-                    }
-                )
-
-                if (isBreakInEnabled) {
-                    SettingsThresholdSelector(
-                        threshold = breakInThreshold,
-                        onSelect = {
-                            breakInThreshold = it
-                            preferences.breakInThreshold = it
-                        }
-                    )
-                }
-
-                SettingsActionRow(
-                    icon = Icons.Default.Key,
-                    title = "Break-in log",
-                    description = "Inspect sealed break-in captures encrypted under your primary key.",
-                    onClick = onOpenIntruderLogs
-                )
-            }
-
-            // Privacy Group
-            SettingsGroupHeader("Privacy")
-
-            SettingsToggleRow(
-                icon = Icons.Default.VisibilityOff,
-                title = "Screen privacy",
-                description = "Hides content in recent apps and blocks system screenshots.",
-                checked = isAntiScreenshot,
-                onCheckedChange = {
-                    isAntiScreenshot = it
-                    preferences.isAntiScreenshotEnabled = it
-                }
-            )
-
-            SettingsToggleRow(
-                icon = Icons.Default.DeleteSweep,
-                title = "Move on import",
-                description = "Ask system to remove original gallery items after verified encryption.",
-                checked = isMoveMode,
-                onCheckedChange = {
-                    isMoveMode = it
-                    preferences.isMoveModeEnabled = it
-                }
-            )
-
-            SettingsToggleRow(
-                icon = Icons.Default.PhotoFilter,
-                title = "Strip metadata on export",
-                description = "Removes EXIF location, camera model, and comments when exporting.",
-                checked = isExifStrip,
-                onCheckedChange = {
-                    isExifStrip = it
-                    preferences.isExifStripOnExport = it
-                }
-            )
-
-            // Storage & Backup Group
-            SettingsGroupHeader("Storage")
-
-            SettingsActionRow(
-                icon = Icons.Default.Backup,
-                title = "Encrypted backup & recovery",
-                description = "Export an authenticated archive with a one-time recovery key or restore.",
-                onClick = onOpenBackupRestore
-            )
-
-            // Appearance Group
-            SettingsGroupHeader("Appearance")
-
-            SettingsActionRow(
-                icon = Icons.Default.Contrast,
-                title = "Theme",
-                description = when (themeMode) {
-                    ThemeMode.LIGHT -> "Light"
-                    ThemeMode.DARK -> "Dark"
-                    ThemeMode.TRUE_DARK -> "True black (OLED)"
-                },
-                onClick = { showThemeDialog = true }
-            )
-
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                SettingsToggleRow(
-                    icon = Icons.Default.ColorLens,
-                    title = "Dynamic color",
-                    description = "Adapts palette to your wallpaper colors.",
-                    checked = dynamicColor,
-                    onCheckedChange = {
-                        preferences.isDynamicColorEnabled = it
-                    }
-                )
-            }
-
-            SettingsActionRow(
-                icon = Icons.Default.Apps,
-                title = "App launcher icon",
-                description = "${currentAlias.displayTitle} — ${currentAlias.subtitle}",
-                onClick = { showAliasDialog = true }
-            )
-
-            // About / Diagnostics
-            SettingsGroupHeader("About")
-
-            Surface(
-                shape = ControlShape,
-                color = MaterialTheme.colorScheme.surfaceContainer,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Text(
-                        text = "Obscura ${BuildConfig.VERSION_NAME}",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(
-                        text = "Offline encrypted media vault. AES-256-GCM segmented containers, Argon2id key slots, SQLCipher catalog.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-
-            if (BuildConfig.DEBUG) {
-                SettingsActionRow(
-                    icon = Icons.Default.BugReport,
-                    title = "Debug logs",
-                    description = "Inspect runtime trace logs or save to file.",
-                    onClick = { showDebugLogsDialog = true }
-                )
-            }
-
-            // Lock Action
-            Surface(
-                shape = ControlShape,
-                color = MaterialTheme.colorScheme.surfaceContainer,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.4f)),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(ControlShape)
-                    .clickable {
-                        VaultSession.lock(force = true)
-                        onLockRequested()
-                    }
-            ) {
-                Row(
-                    modifier = Modifier.padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.Lock,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.size(22.dp)
-                    )
-                    Spacer(modifier = Modifier.width(14.dp))
-                    Column {
-                        Text(
-                            text = "Lock vault",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.error
+                    Row(
+                        modifier = Modifier.padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Lock,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.size(22.dp)
                         )
-                        Text(
-                            text = "Zeroizes keys and clears memory cache immediately.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        Spacer(modifier = Modifier.width(14.dp))
+                        Column {
+                            Text(
+                                text = "Lock vault",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                            Text(
+                                text = "Zeroizes keys and clears memory cache immediately.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                 }
             }
-
-            Spacer(modifier = Modifier.height(24.dp))
         }
+
+        SnackbarHost(
+            hostState = snackbarHostState,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = 96.dp)
+        )
 
         // Change Primary/Active Vault Passcode Dialog
         if (showChangePasscodeDialog) {
@@ -778,9 +782,31 @@ private fun ConfigureDecoyDialog(
 private fun SettingsGroupHeader(title: String) {
     Text(
         text = title,
-        style = MaterialTheme.typography.titleSmall,
+        style = MaterialTheme.typography.labelLarge,
         color = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.padding(start = 4.dp, top = 8.dp)
+        modifier = Modifier.padding(start = 6.dp, top = 8.dp, bottom = 2.dp)
+    )
+}
+
+@Composable
+private fun SettingsGroupContainer(content: @Composable () -> Unit) {
+    Surface(
+        shape = AlbumTileShape,
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            content()
+        }
+    }
+}
+
+@Composable
+private fun GroupDivider() {
+    HorizontalDivider(
+        modifier = Modifier.padding(start = 52.dp, end = 16.dp),
+        thickness = 0.5.dp,
+        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
     )
 }
 
@@ -791,45 +817,38 @@ private fun SettingsActionRow(
     description: String,
     onClick: () -> Unit
 ) {
-    Surface(
-        shape = ControlShape,
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(ControlShape)
             .clickable(onClick = onClick)
+            .padding(16.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Row(
-            modifier = Modifier.padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(22.dp)
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(22.dp)
+        )
+        Spacer(modifier = Modifier.width(14.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface
             )
-            Spacer(modifier = Modifier.width(14.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = description,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            Icon(
-                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = description,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
+        Icon(
+            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
 }
 
@@ -841,39 +860,35 @@ private fun SettingsToggleRow(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit
 ) {
-    Surface(
-        shape = ControlShape,
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = Modifier.fillMaxWidth()
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onCheckedChange(!checked) }
+            .padding(16.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Row(
-            modifier = Modifier.padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(22.dp)
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(22.dp)
+        )
+        Spacer(modifier = Modifier.width(14.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface
             )
-            Spacer(modifier = Modifier.width(14.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = description,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            Spacer(modifier = Modifier.width(8.dp))
-            Switch(checked = checked, onCheckedChange = onCheckedChange)
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = description,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
+        Spacer(modifier = Modifier.width(8.dp))
+        Switch(checked = checked, onCheckedChange = onCheckedChange)
     }
 }
 
@@ -884,67 +899,60 @@ private fun SettingsTimeoutSelector(
 ) {
     val options = listOf(0 to "Instant", 30 to "30s", 60 to "1m", 300 to "5m")
 
-    Surface(
-        shape = ControlShape,
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = Icons.Default.Timer,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(22.dp)
+    Column(modifier = Modifier.padding(16.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(
+                imageVector = Icons.Default.Timer,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(22.dp)
+            )
+            Spacer(modifier = Modifier.width(14.dp))
+            Column {
+                Text(
+                    text = "Auto-lock timeout",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface
                 )
-                Spacer(modifier = Modifier.width(14.dp))
-                Column {
-                    Text(
-                        text = "Auto-lock timeout",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Text(
-                        text = "Locks when backgrounded or after inactivity.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
+                Text(
+                    text = "Locks when backgrounded or after inactivity.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
+        }
 
-            Spacer(modifier = Modifier.height(12.dp))
+        Spacer(modifier = Modifier.height(12.dp))
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                for ((secs, label) in options) {
-                    val isSelected = selectedSeconds == secs
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh,
-                        border = BorderStroke(
-                            1.dp,
-                            if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
-                        ),
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable { onSelectSeconds(secs) }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            for ((secs, label) in options) {
+                val isSelected = selectedSeconds == secs
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh,
+                    border = BorderStroke(
+                        1.dp,
+                        if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { onSelectSeconds(secs) }
+                ) {
+                    Box(
+                        modifier = Modifier.padding(vertical = 10.dp),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Box(
-                            modifier = Modifier.padding(vertical = 10.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = label,
-                                style = MaterialTheme.typography.labelMedium.copy(
-                                    fontFeatureSettings = TabularFigures
-                                ),
-                                color = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
-                            )
-                        }
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontFeatureSettings = TabularFigures
+                            ),
+                            color = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
+                        )
                     }
                 }
             }
@@ -959,40 +967,33 @@ private fun SettingsThresholdSelector(
 ) {
     val options = listOf(2, 3, 5, 7)
 
-    Surface(
-        shape = ControlShape,
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Text(
-                text = "Break-in capture threshold",
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            Spacer(modifier = Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                options.forEach { count ->
-                    val selected = threshold == count
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh,
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable { onSelect(count) }
+    Column(modifier = Modifier.padding(16.dp)) {
+        Text(
+            text = "Break-in capture threshold",
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            options.forEach { count ->
+                val selected = threshold == count
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh,
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { onSelect(count) }
+                ) {
+                    Box(
+                        modifier = Modifier.padding(vertical = 8.dp),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Box(
-                            modifier = Modifier.padding(vertical = 8.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = "$count tries",
-                                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = TabularFigures),
-                                color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
-                            )
-                        }
+                        Text(
+                            text = "$count tries",
+                            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = TabularFigures),
+                            color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
+                        )
                     }
                 }
             }

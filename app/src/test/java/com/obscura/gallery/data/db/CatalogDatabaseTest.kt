@@ -286,4 +286,15 @@ class CatalogDatabaseTest {
 
         restoredCatalog.close()
     }
+
+    @Test
+    fun testSchemaIncludesTagsAndNotesColumns() {
+        val mediaDdl = CatalogDatabase.SCHEMA_CREATE_STATEMENTS.first()
+        assertTrue(mediaDdl.contains("tags TEXT"))
+        assertTrue(mediaDdl.contains("notes TEXT"))
+
+        val parsed = com.obscura.gallery.data.model.EncryptedMedia.parseTags("vacation, receipt, vacation, ")
+        assertEquals(listOf("vacation", "receipt"), parsed)
+        assertEquals("vacation,receipt", com.obscura.gallery.data.model.EncryptedMedia.serializeTags(parsed))
+    }
 }

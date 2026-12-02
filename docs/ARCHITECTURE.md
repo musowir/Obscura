@@ -2,83 +2,79 @@
 
 ## 1. Overview & Architectural Boundaries
 
-Obscura is engineered with strict separation of concerns, zero network connectivity, and an explicit defense-in-depth model. All media imports and captures are encrypted into extensionless, high-entropy binary blobs before reaching persistent storage. Plaintext media is never cached on disk.
+Obscura is an offline-only encrypted photo and video vault for Android. Every imported or captured media asset is encrypted into extensionless, sharded 64 KiB segmented AEAD blobs inside `noBackupFilesDir`, indexed inside an encrypted SQLCipher database, and decrypted only in volatile memory while unlocked.
 
 ```
-                              +---------------------------------------+
-                              |         UI & Features Layer           |
-                              |  (feature/lock, gallery, albums, etc) |
-                              +---------------------------------------+
-                                                  |
-                                                  v
-                              +---------------------------------------+
-                              |             Domain Layer              |
-                              |     (Contracts, Models, Use Cases)    |
-                              +---------------------------------------+
-                                                  |
-                                                  v
-                              +---------------------------------------+
-                              |              Data Layer               |
-                              |    (Blobs, DB/Catalog, Preferences)   |
-                              +---------------------------------------+
-                                                  |
-                                                  v
-                              +---------------------------------------+
-                              |              Core Layer               |
-                              |  (core/crypto, core/keystore, memory) |
-                              +---------------------------------------+
++-------------------------------------------------------+
+|                   UI & Feature Layer                  |
+|  Lock / Gallery / Viewer / Camera / Albums / Security |
++-------------------------------------------------------+
+                           |
+                           v
++-------------------------------------------------------+
+|                      Data Layer                       |
+|  VaultRepository / CatalogDatabase / BlobStore / Prefs|
++-------------------------------------------------------+
+                           |
+                           v
++-------------------------------------------------------+
+|                  Core Security Layer                  |
+|  core/crypto (Argon2id, HKDF, KeySlots, Tink V2,      |
+|               VaultBackupManager, IntruderLogManager, |
+|               EncryptedMediaDataSource, AttemptLimiter|
+|  core/keystore (KeystoreManager, KeystoreDiagnostic)  |
+|  core/session (VaultSessionManager, VaultKeyMaterial) |
++-------------------------------------------------------+
 ```
 
 ---
 
-## 2. Package Topology
+## 2. Package Topology (`com.obscura.gallery`)
 
-The repository follows an idiomatic, feature-sliced, domain-centric package structure under `com.obscura.gallery`:
+### `core/crypto/`
+Cryptographic primitives, key hierarchy, segmented containers, backup/restore, and tamper-resistant lockouts:
+- `Argon2KeyDerivation.kt`: RFC 9106 Argon2id passcode stretching (64 MiB, 3 iterations, 1 thread).
+- `Hkdf.kt` & `KeyHierarchy.kt`: HKDF-SHA256 derivation splitting the 256-bit Vault Master Key (VMK) into domain-separated `blobWrapKey`, `sqlCipherPassphrase`, `intruderLogKey`, and deterministic per-file keys.
+- `KeySlot.kt`, `VaultKeyHeader.kt`, `VaultContainerManager.kt`: LUKS-style multi-slot headers isolating Primary (`vaults/vault_0/`) and Decoy (`vaults/vault_1/`) containers with identical on-disk layout and zero decoy indicators.
+- `StreamingContainerV2.kt`: Google Tink `AesGcmHkdfStreaming` (64 KiB segments, per-segment GCM authentication, AAD binding to `mediaId`, coarse bucket padding).
+- `EncryptedMediaDataSource.kt`: Random-access `MediaDataSource` over Tink `SeekableByteChannel` for encrypted video playback and scrubbing without temp files.
+- `VaultBackupManager.kt`: One-time 256-bit Recovery Key backup archive export and full vault restoration.
+- `IntruderLogManager.kt`: Hybrid RSA-2048 OAEP + AES-256-GCM sealing for locked break-in detection captures.
+- `AttemptLimiter.kt`: Monotonic + wall-clock HMAC-protected failed unlock delay enforcer.
+- `PasscodePolicy.kt`: Minimum length and weak sequence/repetition rejection.
 
-### `core/`
-Fundamental platform and cryptographic engines that have no dependency on UI or higher-level business logic.
-- **`core/crypto/`**:
-  - `CryptoEngine.kt`: Authenticated AEAD encryption (AES-256-GCM) with random nonces and envelope wrapping.
-  - `KeyDerivation.kt`: Key stretching via PBKDF2/Argon2id and cryptographically secure salt generation (`SecureRandom`).
-  - `SecureMemory.kt`: Memory zeroization routines for raw key arrays and buffers (`Arrays.fill(bytes, 0)`).
-  - `VaultContainerFormat.kt`: Encrypted binary container serialization and micro-thumbnail packaging.
-- **`core/keystore/`**:
-  - `BiometricKeyManager.kt`: Hardware-backed Android Keystore master key wrapping requiring biometric or device credential authentication.
+### `core/keystore/` & `core/session/`
+- `KeystoreManager.kt`: Hardware-backed AES-256-GCM biometric wrapper (`BIOMETRIC_STRONG`, per-use `CryptoObject`, StrongBox with TEE fallback, invalidation handling via `VaultKeyLostException`).
+- `KeystoreDiagnostic.kt`: Runtime probe for StrongBox, TEE security level, and strong biometric enrollment.
+- `VaultSessionManager.kt` & `VaultKeyMaterial.kt`: Volatile buffer container zeroizing raw keys on `onActivityStopped` while honoring explicit `ExemptionToken`s for Photo Picker / SAF.
 
 ### `data/`
-Persistent data access, blob lifecycle management, and catalog handling.
-- **`data/blobs/`**: Sharded, extensionless encrypted blob filesystem management in `noBackupFilesDir`.
-- **`data/db/`**: Catalog representation (SQLCipher encrypted database, schemas, migrations, indexes).
-- **`data/model/`**: Pure data entities (`EncryptedMedia`, `Album`, `VaultSession`).
-- **`data/repository/`**: `VaultRepository` (blob and catalog orchestration) and `VaultPreferences` (tamper and configuration flags).
+- `blobs/BlobStore.kt`: Sharded extensionless file storage (`blobs/xx/<blobId>`), atomic write-and-rename, crypto-erase, orphan scanning.
+- `db/CatalogDatabase.kt` & `CatalogRecoveryManager.kt`: Real SQLCipher-encrypted database (`SqlCipherDatabaseConnection`), rolling snapshots, integrity verification (`PRAGMA integrity_check`), and 30-day soft-delete tombstones.
+- `repository/VaultRepository.kt` & `VaultPreferences.kt`: Primary/Decoy vault isolation, encrypted metadata snapshots (`catalog.enc`, `albums.enc`), image & streaming video import, EXIF-stripped export.
 
-### `domain/`
-Use cases and business rules governing session state, authentication policies, and vault boundaries.
+### `ui/`
+- `ui/designsystem/`: Material 3 dynamic color tokens, oxidized teal (`#5B7F7A`) fallback palette, Light / Dark / True-Black (`#000000` OLED) themes, tabular numerals typography, aperture shapes, and reduced-motion-aware motion specs.
+- `ui/screens/`:
+  - `lock/`: Biometric `CryptoObject` prompt, 9-blade Aperture Iris indicator, 6-digit keypad + alphanumeric passphrase toggle, lockout countdown, and `VaultKeyLostView`.
+  - `gallery/`: Pinch-to-zoom grid density (2–6 columns), date section headers, long-press selection, Move-on-import integration.
+  - `viewer/`: True-black horizontal pager, zoom/pan image view, streaming encrypted video player with scrub bar, swipe-down dismiss, metadata sheet, EXIF-stripped export.
+  - `camera/`: Direct-to-vault Camera2 photo/video capture (`PrivateCameraScreen`).
+  - `albums/` & `search/`: Custom albums, Favorites, 30-day Recently Deleted manager, instant filtering.
+  - `settings/` & `security/`: Security diagnostics card, passcode change, decoy config, discreet launcher alias switcher, Break-In Log viewer, Recovery Backup & Restore.
 
-### `feature/<name>/`
-Autonomous, isolated feature modules encapsulating screens, viewmodels, and local UI logic:
-- **`feature/lock/`**: Aperture lock screen, passcode entry, biometric unlock triggers.
-- **`feature/gallery/`**: 3-column timeline, multi-selection, and photo picker integration.
-- **`feature/albums/`**: 1:1 aspect ratio album covers, custom album CRUD, and photo routing.
-- **`feature/viewer/`**: Decrypted full-screen viewer, gesture pan/zoom, EXIF-scrubbed export, cryptographic shredding.
-- **`feature/search/`**: Real-time filtering by MIME type, favorites, and metadata.
-- **`feature/settings/`**: Grouped configuration for locking, screen privacy, decoy vault, and audit logs.
-
-### `ui/designsystem/`
-Pure presentation system conforming to the Obscura 2026 UI Standard (Section 6 of Agent Brief):
-- Color tokens (Dynamic color support with Material Color Utilities fallback seed `#5B7F7A`, True-dark `#000000`).
-- Typography (Editorial weight contrast, tabular numerals for counts and dates).
-- Shapes (Controlled radii for thumbnails, sheets, and toolbars).
-- Restrained glassmorphic components (sheets and lock overlay only).
+### `util/`
+- `ExifStripper.kt`: Lossless removal of JPEG (`APP1`, `APP13`, `COM`) and PNG (`eXIf`, `tEXt`, `zTXt`, `iTXt`, `tIME`) metadata prior to export.
+- `SilentIntruderCapture.kt`: Offscreen Camera2 front-camera capture when failed attempts exceed configured threshold.
+- `LauncherAliasManager.kt`: Manifest `<activity-alias>` switcher (`Obscura`, `System Tools`, `Local Cache`).
+- `DebugLogger.kt`: In-app ring-buffer trace viewer restricted to debug builds.
 
 ---
 
-## 3. Toolchain Specifications
+## 3. Toolchain & Verification
 
-- **Build System**: Gradle with Kotlin DSL / Groovy, Version Catalog (`gradle/libs.versions.toml`).
-- **Android Gradle Plugin**: 8.1+
-- **Compile SDK**: 34 (Android 14)
-- **Target SDK**: 34
-- **Min SDK**: 29 (Android 10 - guarantees native BiometricPrompt and Android Keystore AES-GCM support).
-- **Kotlin**: 1.9+ with Compose Compiler.
-- **Release Optimization**: R8 code shrinking (`minifyEnabled = true`), resource shrinking (`shrinkResources = true`), strict ProGuard rules preserving cryptographic interfaces.
+- **AGP / Kotlin**: AGP 8.1.1, Kotlin 1.9.0, Compose BOM 2024.02.00
+- **SDK Levels**: `minSdk 29`, `compileSdk 34`, `targetSdk 34`
+- **Security Checks**:
+  - `tools/release_check.sh` verifies merged release manifest (`no INTERNET`, `allowBackup=false`, non-debuggable, no cleartext traffic, zero `Log.` in `core/crypto` and `core/keystore`, `FLAG_SECURE`).
+  - `tools/test_leak_audit.sh` validates leak detection patterns.

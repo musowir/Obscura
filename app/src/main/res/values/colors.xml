@@ -1,6 +1,4 @@
 <resources>
     <color name="black">#FF000000</color>
-    <color name="white">#FFFFFFFF</color>
     <color name="obsidian_background">#FF090A0F</color>
-    <color name="cyber_emerald">#FF00F0A8</color>
 </resources>

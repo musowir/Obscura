@@ -38,6 +38,18 @@ android {
             minifyEnabled true
             shrinkResources true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            def ksPath = System.getenv("OBSCURA_KEYSTORE_PATH") ?: project.findProperty("OBSCURA_KEYSTORE_PATH")
+            if (ksPath != null && new File(ksPath.toString()).exists()) {
+                signingConfigs {
+                    release {
+                        storeFile file(ksPath.toString())
+                        storePassword System.getenv("OBSCURA_KEYSTORE_PASSWORD") ?: project.findProperty("OBSCURA_KEYSTORE_PASSWORD")
+                        keyAlias System.getenv("OBSCURA_KEY_ALIAS") ?: project.findProperty("OBSCURA_KEY_ALIAS")
+                        keyPassword System.getenv("OBSCURA_KEY_PASSWORD") ?: project.findProperty("OBSCURA_KEY_PASSWORD")
+                    }
+                }
+                signingConfig signingConfigs.release
+            }
         }
     }
 
@@ -55,7 +67,7 @@ android {
     }
 
     lint {
-        abortOnError false
+        abortOnError true
         checkReleaseBuilds true
     }
 
@@ -88,4 +100,8 @@ dependencies {
 
     testImplementation libs.junit
     testImplementation libs.kotlinx.coroutines.test
+
+    androidTestImplementation libs.androidx.test.ext.junit
+    androidTestImplementation libs.androidx.test.runner
+    androidTestImplementation libs.kotlinx.coroutines.test
 }

@@ -2,7 +2,6 @@ package com.obscura.gallery.data.repository
 
 import android.content.Context
 import android.content.SharedPreferences
-import android.util.Base64
 import com.obscura.gallery.ui.designsystem.ThemeMode
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -28,11 +27,10 @@ class VaultPreferences(context: Context) {
     }
 
     companion object {
-        private const val KEY_SALT = "vault_salt"
-        private const val KEY_VERIFY_HASH = "vault_verify_hash"
         private const val KEY_ANTI_SCREENSHOT = "is_anti_screenshot"
         private const val KEY_AUTOLOCK_SECONDS = "autolock_seconds"
         private const val KEY_BIOMETRICS = "is_biometrics_enabled"
+        private const val KEY_BIO_HARDWARE_V2 = "is_bio_hardware_v2"
         private const val KEY_MOVE_MODE = "is_move_mode_enabled"
         private const val KEY_EXIF_STRIP_EXPORT = "is_exif_strip_export"
         private const val KEY_WRAPPED_BIO_KEY = "wrapped_bio_key"
@@ -62,16 +60,9 @@ class VaultPreferences(context: Context) {
         get() = prefs.getString(KEY_BIO_IV, null)
         set(value) = prefs.edit().putString(KEY_BIO_IV, value).apply()
 
-    var vaultSalt: ByteArray?
-        get() = prefs.getString(KEY_SALT, null)?.let { Base64.decode(it, Base64.NO_WRAP) }
-        set(value) = prefs.edit().putString(KEY_SALT, value?.let { Base64.encodeToString(it, Base64.NO_WRAP) }).apply()
-
-    var verificationHash: ByteArray?
-        get() = prefs.getString(KEY_VERIFY_HASH, null)?.let { Base64.decode(it, Base64.NO_WRAP) }
-        set(value) = prefs.edit().putString(KEY_VERIFY_HASH, value?.let { Base64.encodeToString(it, Base64.NO_WRAP) }).apply()
-
-    val isVaultInitialized: Boolean
-        get() = vaultSalt != null && verificationHash != null
+    var isBiometricHardwareBound: Boolean
+        get() = prefs.getBoolean(KEY_BIO_HARDWARE_V2, false)
+        set(value) = prefs.edit().putBoolean(KEY_BIO_HARDWARE_V2, value).apply()
 
     var isAntiScreenshotEnabled: Boolean
         get() = prefs.getBoolean(KEY_ANTI_SCREENSHOT, true)

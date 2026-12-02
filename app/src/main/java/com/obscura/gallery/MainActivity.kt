@@ -5,6 +5,8 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.DocumentsContract
 import android.provider.MediaStore
+import android.provider.Settings
+import android.util.Base64
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -16,6 +18,7 @@ import androidx.activity.viewModels
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -47,10 +50,12 @@ import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import com.obscura.gallery.core.keystore.KeystoreManager
 import com.obscura.gallery.core.session.VaultSessionManager
 import com.obscura.gallery.core.upgrade.LegacyInstallDetector
-import com.obscura.gallery.crypto.BiometricKeyManager
+import com.obscura.gallery.crypto.SecureMemory
 import com.obscura.gallery.data.model.VaultSession
+import com.obscura.gallery.ui.designsystem.ObscuraMotion
 import com.obscura.gallery.ui.designsystem.ObscuraTheme
 import com.obscura.gallery.ui.designsystem.TrueDarkBackground
 import com.obscura.gallery.ui.navigation.Screen
@@ -72,6 +77,7 @@ import java.util.concurrent.Executor
 class MainActivity : FragmentActivity() {
 
     private val galleryViewModel: GalleryViewModel by viewModels()
+    private val keystoreManager: KeystoreManager by lazy { KeystoreManager() }
 
     private val pickMediaLauncher = registerForActivityResult(
         ActivityResultContracts.PickMultipleVisualMedia(maxItems = 100)
@@ -228,6 +234,9 @@ class MainActivity : FragmentActivity() {
                                 onUnlocked = { currentScreen = Screen.Gallery },
                                 onBiometricRequest = { onCancelled, onKeyLost ->
                                     launchBiometricPrompt(onCancelled, onKeyLost)
+                                },
+                                onBiometricEnroll = { vmkCopy, onDone ->
+                                    launchBiometricEnrollment(vmkCopy, onDone)
                                 }
                             )
                         }
@@ -279,8 +288,20 @@ class MainActivity : FragmentActivity() {
                                     .fillMaxSize()
                                     .padding(innerPadding)
                             ) {
+                                val reducedMotion = remember {
+                                    try {
+                                        Settings.Global.getFloat(
+                                            contentResolver,
+                                            Settings.Global.ANIMATOR_DURATION_SCALE,
+                                            1f
+                                        ) == 0f
+                                    } catch (_: Exception) {
+                                        false
+                                    }
+                                }
                                 Crossfade(
                                     targetState = currentScreen,
+                                    animationSpec = tween(if (reducedMotion) 0 else ObscuraMotion.DurationMedium),
                                     label = "ScreenTransition"
                                 ) { screen ->
                                     when (screen) {
@@ -348,7 +369,19 @@ class MainActivity : FragmentActivity() {
                                                 onBack = { currentScreen = Screen.Gallery },
                                                 onLockRequested = { currentScreen = Screen.Gallery },
                                                 onOpenIntruderLogs = { currentScreen = Screen.IntruderLogs },
-                                                onOpenBackupRestore = { currentScreen = Screen.BackupRestore }
+                                                onOpenBackupRestore = { currentScreen = Screen.BackupRestore },
+                                                onBiometricEnroll = { vmkCopy, onDone ->
+                                                    launchBiometricEnrollment(vmkCopy, onDone)
+                                                },
+                                                onBiometricDisable = {
+                                                    preferences.isBiometricsEnabled = false
+                                                    preferences.isBiometricHardwareBound = false
+                                                    preferences.wrappedBiometricKey = null
+                                                    preferences.biometricIv = null
+                                                    try {
+                                                        keystoreManager.deleteKey()
+                                                    } catch (_: Exception) {}
+                                                }
                                             )
                                         }
                                         is Screen.IntruderLogs -> {
@@ -451,6 +484,75 @@ class MainActivity : FragmentActivity() {
         }
     }
 
+    private fun launchBiometricEnrollment(
+        vmkBytes: ByteArray,
+        onFinished: (Boolean) -> Unit
+    ) {
+        val preferences = (application as ObscuraApp).preferences
+        val vmkCopy = vmkBytes.clone()
+        val bioManager = BiometricManager.from(this)
+        if (bioManager.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG) != BiometricManager.BIOMETRIC_SUCCESS) {
+            SecureMemory.wipe(vmkCopy)
+            onFinished(false)
+            return
+        }
+
+        val cryptoObject = try {
+            keystoreManager.getOrCreateBiometricKey()
+            keystoreManager.createEncryptCryptoObject()
+        } catch (e: Exception) {
+            DebugLogger.w("MainActivity", "Could not create Keystore biometric key: ${e.message}")
+            SecureMemory.wipe(vmkCopy)
+            onFinished(false)
+            return
+        }
+
+        val executor: Executor = ContextCompat.getMainExecutor(this)
+        val prompt = BiometricPrompt(
+            this,
+            executor,
+            object : BiometricPrompt.AuthenticationCallback() {
+                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                    super.onAuthenticationSucceeded(result)
+                    val cipher = result.cryptoObject?.cipher
+                    if (cipher == null) {
+                        SecureMemory.wipe(vmkCopy)
+                        onFinished(false)
+                        return
+                    }
+                    try {
+                        val wrapped = keystoreManager.wrapSecret(cipher, vmkCopy)
+                        preferences.wrappedBiometricKey = Base64.encodeToString(wrapped.ciphertext, Base64.NO_WRAP)
+                        preferences.biometricIv = Base64.encodeToString(wrapped.iv, Base64.NO_WRAP)
+                        preferences.isBiometricHardwareBound = true
+                        preferences.isBiometricsEnabled = true
+                        onFinished(true)
+                    } catch (e: Exception) {
+                        DebugLogger.e("MainActivity", "Failed wrapping VMK with Keystore CryptoObject", e)
+                        onFinished(false)
+                    } finally {
+                        SecureMemory.wipe(vmkCopy)
+                    }
+                }
+
+                override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                    super.onAuthenticationError(errorCode, errString)
+                    SecureMemory.wipe(vmkCopy)
+                    onFinished(false)
+                }
+            }
+        )
+
+        val promptInfo = BiometricPrompt.PromptInfo.Builder()
+            .setTitle("Enable biometric unlock")
+            .setSubtitle("Bind vault key to device biometric hardware")
+            .setNegativeButtonText("Skip")
+            .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
+            .build()
+
+        prompt.authenticate(promptInfo, cryptoObject)
+    }
+
     private fun launchBiometricPrompt(
         onCancelled: () -> Unit = {},
         onKeyLost: () -> Unit = {}
@@ -461,7 +563,20 @@ class MainActivity : FragmentActivity() {
         val wrappedKey = preferences.wrappedBiometricKey
         val bioIv = preferences.biometricIv
 
-        if (wrappedKey == null || bioIv == null) {
+        if (wrappedKey == null || bioIv == null || !preferences.isBiometricHardwareBound) {
+            onCancelled()
+            return
+        }
+
+        val ivBytes = Base64.decode(bioIv, Base64.NO_WRAP)
+        val cryptoObject = try {
+            keystoreManager.createDecryptCryptoObject(ivBytes)
+        } catch (e: KeystoreManager.VaultKeyLostException) {
+            DebugLogger.w("MainActivity", "Keystore hardware key permanently invalidated / lost")
+            onKeyLost()
+            return
+        } catch (e: Exception) {
+            DebugLogger.w("MainActivity", "Biometric decrypt CryptoObject unavailable: ${e.message}")
             onCancelled()
             return
         }
@@ -473,28 +588,26 @@ class MainActivity : FragmentActivity() {
             object : BiometricPrompt.AuthenticationCallback() {
                 override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
                     super.onAuthenticationSucceeded(result)
+                    val cipher = result.cryptoObject?.cipher
+                    if (cipher == null) {
+                        onCancelled()
+                        return
+                    }
                     try {
-                        val realMasterKey = BiometricKeyManager.unwrapMasterKey(wrappedKey, bioIv)
-                        if (realMasterKey != null) {
-                            VaultSession.unlock(realMasterKey, isDecoy = false)
-                            lifecycleScope.launch {
-                                repository.loadCatalog(isDecoy = false)
-                            }
-                        } else {
-                            onKeyLost()
+                        val cipherBytes = Base64.decode(wrappedKey, Base64.NO_WRAP)
+                        val rawVmk = keystoreManager.unwrapSecret(cipher, cipherBytes)
+                        VaultSession.unlock(rawVmk, isDecoy = false)
+                        lifecycleScope.launch {
+                            repository.loadCatalog(isDecoy = false)
                         }
                     } catch (e: Exception) {
+                        DebugLogger.e("MainActivity", "Failed unwrapping VMK with biometric cipher", e)
                         onKeyLost()
                     }
                 }
 
                 override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
                     super.onAuthenticationError(errorCode, errString)
-                    onCancelled()
-                }
-
-                override fun onAuthenticationFailed() {
-                    super.onAuthenticationFailed()
                     onCancelled()
                 }
             }
@@ -504,9 +617,9 @@ class MainActivity : FragmentActivity() {
             .setTitle("Unlock Obscura")
             .setSubtitle("Confirm biometric credentials")
             .setNegativeButtonText("Use passcode")
-            .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.BIOMETRIC_WEAK)
+            .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
             .build()
 
-        prompt.authenticate(promptInfo)
+        prompt.authenticate(promptInfo, cryptoObject)
     }
 }

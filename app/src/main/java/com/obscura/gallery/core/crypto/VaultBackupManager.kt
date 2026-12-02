@@ -31,6 +31,8 @@ object VaultBackupManager {
 
     private const val ENTRY_VMK = "__vmk__"
     private const val ENTRY_CATALOG_JSON = "__catalog_json__"
+    private const val ENTRY_CATALOG_ENC = "__catalog_enc__"
+    private const val ENTRY_ALBUMS_ENC = "__albums_enc__"
     private const val ENTRY_BLOB_PREFIX = "blob/"
 
     private val secureRandom = SecureRandom()
@@ -98,11 +100,17 @@ object VaultBackupManager {
                 out.write(vmk)
             }
 
-            // 2. Write catalog.json if present
-            val catalogFile = File(vaultDir, "catalog.json")
-            if (catalogFile.exists() && catalogFile.isFile) {
-                writeArchiveEntry(archiveOut, ENTRY_CATALOG_JSON, catalogFile.length()) { out ->
-                    FileInputStream(catalogFile).use { it.copyTo(out) }
+            // 2. Write encrypted catalog/albums snapshots (or legacy catalog.json if present)
+            listOf(
+                "catalog.enc" to ENTRY_CATALOG_ENC,
+                "albums.enc" to ENTRY_ALBUMS_ENC,
+                "catalog.json" to ENTRY_CATALOG_JSON
+            ).forEach { (fileName, entryKey) ->
+                val f = File(vaultDir, fileName)
+                if (f.exists() && f.isFile) {
+                    writeArchiveEntry(archiveOut, entryKey, f.length()) { out ->
+                        FileInputStream(f).use { it.copyTo(out) }
+                    }
                 }
             }
 
@@ -192,6 +200,18 @@ object VaultBackupManager {
                     entryName == ENTRY_CATALOG_JSON -> {
                         val catalogFile = File(targetVaultDir, "catalog.json")
                         FileOutputStream(catalogFile).use { out ->
+                            copyExactBytes(archiveIn, out, payloadLen, buffer)
+                        }
+                    }
+                    entryName == ENTRY_CATALOG_ENC -> {
+                        val catalogEnc = File(targetVaultDir, "catalog.enc")
+                        FileOutputStream(catalogEnc).use { out ->
+                            copyExactBytes(archiveIn, out, payloadLen, buffer)
+                        }
+                    }
+                    entryName == ENTRY_ALBUMS_ENC -> {
+                        val albumsEnc = File(targetVaultDir, "albums.enc")
+                        FileOutputStream(albumsEnc).use { out ->
                             copyExactBytes(archiveIn, out, payloadLen, buffer)
                         }
                     }

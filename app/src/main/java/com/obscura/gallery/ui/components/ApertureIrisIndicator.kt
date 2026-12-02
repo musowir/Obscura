@@ -1,6 +1,8 @@
 package com.obscura.gallery.ui.components
 
+import android.provider.Settings
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
@@ -8,12 +10,14 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.obscura.gallery.ui.designsystem.ObscuraMotion
 import kotlin.math.cos
@@ -21,17 +25,26 @@ import kotlin.math.sin
 
 /**
  * Signature Aperture Iris ring that rotates and tightens blades as digits are entered,
- * per Agent Brief §6.2 (The Aperture & Darkroom Concept).
+ * per Agent Brief §6.2 (The Aperture & Darkroom Concept), skipping animation when reduced motion is enabled.
  */
 @Composable
 fun ApertureIrisIndicator(
     digitsCount: Int,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
+    val reducedMotion = remember(context) {
+        try {
+            Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     val progress = (digitsCount / 6f).coerceIn(0f, 1f)
     val animatedProgress by animateFloatAsState(
         targetValue = progress,
-        animationSpec = ObscuraMotion.ApertureSpring,
+        animationSpec = if (reducedMotion) snap() else ObscuraMotion.ApertureSpring,
         label = "apertureIris"
     )
 
@@ -50,14 +63,12 @@ fun ApertureIrisIndicator(
             val innerRingR = outerRadius - 8.dp.toPx()
             val pupilRadius = (innerRingR * 0.55f) * (1f - animatedProgress * 0.65f)
 
-            // Outer lens bezel
             drawCircle(
                 color = trackColor,
                 radius = outerRadius,
                 style = Stroke(width = 1.5.dp.toPx())
             )
 
-            // Calibration micro-tick marks
             val numTicks = 24
             for (i in 0 until numTicks) {
                 val angleRad = Math.toRadians((i * (360f / numTicks)).toDouble())
@@ -75,7 +86,6 @@ fun ApertureIrisIndicator(
                 )
             }
 
-            // 9 Precision Optical Iris Blades
             val bladeCount = 9
             val rotationOffset = animatedProgress * 0.45f
             for (i in 0 until bladeCount) {
@@ -96,7 +106,6 @@ fun ApertureIrisIndicator(
                 )
             }
 
-            // Center Dark Pupil Circle
             drawCircle(
                 color = strokeColor,
                 radius = pupilRadius,

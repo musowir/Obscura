@@ -34,7 +34,7 @@ class ObscuraHapticController(context: Context) {
                 .addPrimitive(VibrationEffect.Composition.PRIMITIVE_CLICK, 0.7f)
                 .compose()
             vibrator.vibrate(composition)
-        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        } else {
             vibrator.vibrate(VibrationEffect.createOneShot(12, VibrationEffect.DEFAULT_AMPLITUDE))
         }
     }
@@ -50,7 +50,7 @@ class ObscuraHapticController(context: Context) {
                 .addPrimitive(VibrationEffect.Composition.PRIMITIVE_TICK, 0.45f)
                 .compose()
             vibrator.vibrate(composition)
-        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        } else {
             vibrator.vibrate(VibrationEffect.createOneShot(8, 100))
         }
     }
@@ -67,7 +67,7 @@ class ObscuraHapticController(context: Context) {
                 .addPrimitive(VibrationEffect.Composition.PRIMITIVE_CLICK, 1.0f, 30)
                 .compose()
             vibrator.vibrate(composition)
-        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        } else {
             val timings = longArrayOf(0, 30, 40, 50)
             val amplitudes = intArrayOf(0, 120, 0, 255)
             vibrator.vibrate(VibrationEffect.createWaveform(timings, amplitudes, -1))
@@ -80,14 +80,14 @@ class ObscuraHapticController(context: Context) {
     fun onAuthFailure() {
         if (vibrator == null || !vibrator.hasVibrator()) return
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             val composition = VibrationEffect.startComposition()
                 .addPrimitive(VibrationEffect.Composition.PRIMITIVE_THUD, 1.0f)
                 .addPrimitive(VibrationEffect.Composition.PRIMITIVE_THUD, 1.0f, 40)
                 .addPrimitive(VibrationEffect.Composition.PRIMITIVE_THUD, 1.0f, 40)
                 .compose()
             vibrator.vibrate(composition)
-        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        } else {
             val timings = longArrayOf(0, 40, 40, 40, 40, 60)
             val amplitudes = intArrayOf(0, 255, 0, 255, 0, 255)
             vibrator.vibrate(VibrationEffect.createWaveform(timings, amplitudes, -1))

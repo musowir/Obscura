@@ -1,46 +1,46 @@
-# Obscura — Ultra-Private Encrypted Media Vault
+# Obscura — Private Encrypted Media Vault
 
-Obscura is an offline encrypted media sanctuary for Android. All imported assets are immediately encrypted with authenticated AES-256-GCM AEAD and stored as extensionless binary blobs in private internal storage.
-
----
-
-## 1. Security Architecture
-
-1. **Authenticated Encryption**: Assets are encrypted using AES-256-GCM with a unique 96-bit initialization vector (`SecureRandom`) per file and 128-bit authentication tag.
-2. **Key Protection**: Master keys are kept in volatile memory only while unlocked and wrapped via hardware-backed Android Keystore keys requiring biometric authentication.
-3. **Strictly Offline**: `android.permission.INTERNET` is completely absent from the manifest. Zero network traffic, zero analytics, zero telemetry.
-4. **Zero Storage Permissions**: Import uses the modern Android Photo Picker (`GetMultipleContents`) and Storage Access Framework (SAF); broad external storage permissions are never requested.
-5. **Zero Plaintext Disk Leakage**: Files are decrypted directly in memory during active viewing; buffers are wiped (`Arrays.fill(bytes, 0)`) when views are disposed.
-6. **Screen Privacy**: `FLAG_SECURE` blocks external screenshots and blinds the OS recent-apps task switcher.
-7. **Plausible Deniability**: Dual-vault architecture allows configuring a secondary decoy passcode that unlocks an isolated dummy vault.
+Obscura is an offline-only encrypted photo and video vault for Android built with Kotlin and Jetpack Compose. Imported or captured media is encrypted immediately into sharded extensionless containers under `noBackupFilesDir`, indexed in an encrypted SQLCipher catalog, and decrypted only in memory while unlocked.
 
 ---
 
-## 2. Technical Specifications
+## Implemented Security & Feature Architecture
 
-- **Language & Runtime**: Kotlin 1.9+ with Jetpack Compose
-- **Compile SDK**: 34 (Android 14)
-- **Target SDK**: 34
-- **Min SDK**: 29 (Android 10)
-- **Code Optimization**: R8 shrinking and obfuscation enabled for release builds
-- **Test Suite**: Automated unit tests for cryptographic primitives and key derivation (`CryptoEngineTest.kt`)
-- **Release Verification**: `tools/release_check.sh` enforces manifest air-gapping, backup disabling, and zero-plaintext logging rules
+1. **Key Hierarchy & Argon2id Slots**: Passcodes stretch via RFC 9106 Argon2id (64 MiB memory, 3 iterations) combined with HKDF-SHA256 to wrap a random 256-bit Vault Master Key (`VaultContainerManager`, `VaultKeyHeader`, `KeySlot`). Primary (`vault_0`) and Decoy (`vault_1`) containers share identical disk layout with no decoy markers in headers or preferences.
+2. **Hardware Keystore Binding**: Biometric unlock uses Android Keystore AES-256-GCM keys requiring per-use `BIOMETRIC_STRONG` `BiometricPrompt.CryptoObject` authorization, falling back gracefully from StrongBox to TEE (`KeystoreManager`, `KeystoreDiagnostic`). Lock-screen removal invalidation is handled explicitly via `VaultKeyLostException`.
+3. **Segmented Streaming Encryption (`StreamingContainerV2`)**: Built on Google Tink `AesGcmHkdfStreaming` (64 KiB segments, AES-256-GCM per-segment authentication, AAD bound to `mediaId`, coarse bucket padding). Videos stream and scrub in O(1) memory through `EncryptedMediaDataSource`.
+4. **Encrypted Catalog & Recovery**: Catalog tables, album links, and thumbnails reside inside a `sqlcipher-android` database keyed with an HKDF subkey derived from the VMK (`CatalogRecoveryManager`, `CatalogDatabase`), with encrypted snapshot fallback (`catalog.enc`, `albums.enc`) and 30-day Recently Deleted retention.
+5. **Zero Network & Clean Privacy Surfaces**: No `INTERNET` permission in the merged manifest, `allowBackup="false"`, `FLAG_SECURE` + blank recent-apps privacy mask, immediate `onActivityStopped` VMK buffer zeroization (`VaultKeyMaterial`), and lossless EXIF/GPS/IPTC stripping on export (`ExifStripper`).
+6. **Direct-to-Vault Camera & Privacy Utilities**: In-app Camera2 photo/video capture (`PrivateCameraScreen`), OS Move-on-import prompt, encrypted Break-In Detection (`SilentIntruderCapture`, `IntruderLogManager`), one-time 256-bit Recovery Key backup/restore (`VaultBackupManager`), and neutral launcher icon aliases (`LauncherAliasManager`).
 
 ---
 
-## 3. Building and Testing
+## Automated Verification & Test Coverage
 
-Run unit tests:
+Unit tests under `app/src/test/` verify:
+- Argon2id + HKDF key slot wrapping, passcode changes, and decoy isolation (`KeySlotHierarchyTest.kt`, `HkdfTest.kt`)
+- `StreamingContainerV2` round trips, tamper/truncation/reordering failure, 4 GB streaming memory bounds, and random-access seek (`StreamingContainerV2Test.kt`)
+- `BlobStore` atomic writes, crypto-erase, and orphan reconciliation (`BlobStoreTest.kt`)
+- `CatalogDatabase` schema/recovery integrity (`CatalogDatabaseTest.kt`)
+- `AttemptLimiter` monotonic + HMAC delay persistence (`AttemptLimiterTest.kt`)
+- `VaultSessionManager` buffer zeroization and exemption tokens (`VaultSessionManagerTest.kt`)
+- `PasscodePolicy` and `LegacyInstallDetector` (`PasscodePolicyTest.kt`, `LegacyInstallDetectorTest.kt`)
+- `VaultBackupManager`, `IntruderLogManager`, and `ExifStripper` (`VaultBackupManagerTest.kt`, `IntruderLogManagerTest.kt`, `ExifStripperTest.kt`)
+
+Android instrumentation tests under `app/src/androidTest/` cover SQLCipher encryption/wrong-key rejection (`CatalogSqlCipherInstrumentedTest.kt`), Keystore hardware diagnostics & key loss (`KeystoreHardwareInstrumentedTest.kt`), and background stop lock timing (`VaultSessionBackgroundLockInstrumentedTest.kt`).
+
+### Build & Audit Commands
+
 ```bash
+# Run JVM unit tests
 ./gradlew testDebugUnitTest
-```
 
-Run security and release audit:
-```bash
+# Build debug, androidTest, and minified release artifacts
+./gradlew assembleDebug compileDebugAndroidTestKotlin assembleRelease
+
+# Run release manifest & security log audit
 bash tools/release_check.sh
-```
 
-Build debug and release APKs:
-```bash
-./gradlew assembleDebug assembleRelease
+# Run leak audit scanner test harness
+bash tools/test_leak_audit.sh
 ```

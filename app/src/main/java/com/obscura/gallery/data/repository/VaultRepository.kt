@@ -275,9 +275,10 @@ class VaultRepository(private val context: Context) {
         val legacyDb = File(context.noBackupFilesDir, "database")
         val targetBlobs = File(primaryDir, VaultContainerManager.BLOBS_DIR_NAME)
         val targetCatalog = File(primaryDir, "catalog.json")
+        val targetCatalogEnc = File(primaryDir, "catalog.enc")
 
         val hasLegacy = (legacyBlobs.exists() && (legacyBlobs.list()?.isNotEmpty() == true)) || legacyCatalog.exists()
-        val targetEmpty = !targetCatalog.exists() && (targetBlobs.list()?.isEmpty() != false)
+        val targetEmpty = !targetCatalog.exists() && !targetCatalogEnc.exists() && (targetBlobs.list()?.isEmpty() != false)
 
         if (hasLegacy && targetEmpty) {
             DebugLogger.i("VaultRepo", "Migrating legacy top-level vault files into isolated vault_0")
@@ -341,29 +342,80 @@ class VaultRepository(private val context: Context) {
         saveAlbumsJsonBackup(_albums.value.filter { !it.isSystem })
     }
 
-    private fun saveCatalogJsonBackup(list: List<EncryptedMedia>) {
+    private fun writeEncryptedMetadataFile(fileName: String, aad: String, content: String) {
+        val material = VaultSessionManager.keyMaterial ?: return
+        if (!material.isAlive) return
+        val key = material.withSqlCipherPassphrase { it.clone() }
+        val file = File(activeVaultDir, fileName)
+        val tempFile = File(activeVaultDir, "$fileName.tmp")
         try {
-            val file = File(activeVaultDir, "catalog.json")
-            val tempFile = File(activeVaultDir, "catalog.json.tmp")
-            val array = JSONArray()
-            for (item in list) {
-                array.put(item.toJson())
+            val plainBytes = content.toByteArray(Charsets.UTF_8)
+            java.io.FileOutputStream(tempFile).use { rawOut ->
+                com.obscura.gallery.core.crypto.StreamingContainerV2.createEncryptingStream(rawOut, key, aad).use { encOut ->
+                    encOut.write(plainBytes)
+                    encOut.flush()
+                }
             }
-            tempFile.writeText(array.toString(), Charsets.UTF_8)
+            SecureMemory.wipe(plainBytes)
             if (!tempFile.renameTo(file)) {
                 tempFile.copyTo(file, overwrite = true)
                 tempFile.delete()
             }
         } catch (e: Exception) {
-            DebugLogger.e("VaultRepo", "Failed to save catalog JSON backup", e)
+            DebugLogger.e("VaultRepo", "Failed to save encrypted metadata $fileName", e)
+            if (tempFile.exists()) tempFile.delete()
+        } finally {
+            SecureMemory.wipe(key)
+        }
+    }
+
+    private fun readEncryptedMetadataFile(fileName: String, legacyPlainName: String, aad: String): String? {
+        val encFile = File(activeVaultDir, fileName)
+        val legacyFile = File(activeVaultDir, legacyPlainName)
+        val material = VaultSessionManager.keyMaterial
+
+        if (encFile.exists() && material != null && material.isAlive) {
+            val key = material.withSqlCipherPassphrase { it.clone() }
+            try {
+                val plainBytes = java.io.FileInputStream(encFile).use { rawIn ->
+                    com.obscura.gallery.core.crypto.StreamingContainerV2.createDecryptingStream(rawIn, key, aad).use { decIn ->
+                        decIn.readBytes()
+                    }
+                }
+                return String(plainBytes, Charsets.UTF_8)
+            } catch (e: Exception) {
+                DebugLogger.e("VaultRepo", "Failed to read encrypted metadata $fileName", e)
+            } finally {
+                SecureMemory.wipe(key)
+            }
+        }
+
+        if (legacyFile.exists()) {
+            val text = try { legacyFile.readText(Charsets.UTF_8) } catch (_: Exception) { null }
+            legacyFile.delete()
+            return text
+        }
+        return null
+    }
+
+    private fun saveCatalogJsonBackup(list: List<EncryptedMedia>) {
+        try {
+            val array = JSONArray()
+            for (item in list) {
+                array.put(item.toJson())
+            }
+            writeEncryptedMetadataFile("catalog.enc", "obscura:catalog-snapshot:v2", array.toString())
+            // Ensure zero plaintext JSON residue remains
+            File(activeVaultDir, "catalog.json").let { if (it.exists()) it.delete() }
+        } catch (e: Exception) {
+            DebugLogger.e("VaultRepo", "Failed to save catalog snapshot", e)
         }
     }
 
     private fun loadCatalogJsonBackup(): List<EncryptedMedia> {
         try {
-            val file = File(activeVaultDir, "catalog.json")
-            if (!file.exists()) return emptyList()
-            val text = file.readText(Charsets.UTF_8)
+            val text = readEncryptedMetadataFile("catalog.enc", "catalog.json", "obscura:catalog-snapshot:v2")
+                ?: return emptyList()
             val array = JSONArray(text)
             val list = mutableListOf<EncryptedMedia>()
             for (i in 0 until array.length()) {
@@ -371,15 +423,13 @@ class VaultRepository(private val context: Context) {
             }
             return list
         } catch (e: Exception) {
-            DebugLogger.e("VaultRepo", "Failed to load catalog JSON backup", e)
+            DebugLogger.e("VaultRepo", "Failed to load catalog snapshot", e)
             return emptyList()
         }
     }
 
     private fun saveAlbumsJsonBackup(customAlbums: List<Album>) {
         try {
-            val file = File(activeVaultDir, "albums.json")
-            val tempFile = File(activeVaultDir, "albums.json.tmp")
             val array = JSONArray()
             for (alb in customAlbums) {
                 array.put(
@@ -391,21 +441,18 @@ class VaultRepository(private val context: Context) {
                     }
                 )
             }
-            tempFile.writeText(array.toString(), Charsets.UTF_8)
-            if (!tempFile.renameTo(file)) {
-                tempFile.copyTo(file, overwrite = true)
-                tempFile.delete()
-            }
+            writeEncryptedMetadataFile("albums.enc", "obscura:albums-snapshot:v2", array.toString())
+            File(activeVaultDir, "albums.json").let { if (it.exists()) it.delete() }
         } catch (e: Exception) {
-            DebugLogger.e("VaultRepo", "Failed to save albums JSON backup", e)
+            DebugLogger.e("VaultRepo", "Failed to save albums snapshot", e)
         }
     }
 
     private fun loadAlbumsJsonBackup(isDecoy: Boolean): List<Album> {
         try {
-            val file = File(activeVaultDir, "albums.json")
-            if (!file.exists()) return emptyList()
-            val array = JSONArray(file.readText(Charsets.UTF_8))
+            val text = readEncryptedMetadataFile("albums.enc", "albums.json", "obscura:albums-snapshot:v2")
+                ?: return emptyList()
+            val array = JSONArray(text)
             val list = mutableListOf<Album>()
             for (i in 0 until array.length()) {
                 val obj = array.getJSONObject(i)

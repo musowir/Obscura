@@ -61,7 +61,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.SnackbarDuration
@@ -172,34 +171,29 @@ fun MediaViewerScreen(
         }
     }
 
-    Scaffold(
-        modifier = modifier.fillMaxSize(),
-        containerColor = TrueDarkBackground,
-        snackbarHost = { SnackbarHost(snackbarHostState) }
-    ) { _ ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(TrueDarkBackground)
-                .offset { IntOffset(0, dismissDragOffsetY.roundToInt()) }
-                .pointerInput(isCurrentZoomed) {
-                    if (!isCurrentZoomed) {
-                        detectVerticalDragGestures(
-                            onDragEnd = {
-                                if (kotlin.math.abs(dismissDragOffsetY) > 220f) {
-                                    onBack()
-                                } else {
-                                    dismissDragOffsetY = 0f
-                                }
-                            },
-                            onDragCancel = { dismissDragOffsetY = 0f },
-                            onVerticalDrag = { _, dragAmount ->
-                                dismissDragOffsetY = (dismissDragOffsetY + dragAmount).coerceIn(-500f, 500f)
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(TrueDarkBackground)
+            .offset { IntOffset(0, dismissDragOffsetY.roundToInt()) }
+            .pointerInput(isCurrentZoomed) {
+                if (!isCurrentZoomed) {
+                    detectVerticalDragGestures(
+                        onDragEnd = {
+                            if (kotlin.math.abs(dismissDragOffsetY) > 220f) {
+                                onBack()
+                            } else {
+                                dismissDragOffsetY = 0f
                             }
-                        )
-                    }
+                        },
+                        onDragCancel = { dismissDragOffsetY = 0f },
+                        onVerticalDrag = { _, dragAmount ->
+                            dismissDragOffsetY = (dismissDragOffsetY + dragAmount).coerceIn(-500f, 500f)
+                        }
+                    )
                 }
-        ) {
+            }
+    ) {
             HorizontalPager(
                 state = pagerState,
                 userScrollEnabled = !isCurrentZoomed,
@@ -481,14 +475,21 @@ fun MediaViewerScreen(
                             Text(if (isAlreadyInTrash) "Delete forever" else "Move to Recently deleted")
                         }
                     },
-                    dismissButton = {
-                        TextButton(onClick = { showDeleteConfirm = false }) {
-                            Text("Cancel")
-                        }
+                dismissButton = {
+                    TextButton(onClick = { showDeleteConfirm = false }) {
+                        Text("Cancel")
                     }
-                )
-            }
+                }
+            )
         }
+
+        SnackbarHost(
+            hostState = snackbarHostState,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(bottom = 76.dp)
+        )
     }
 }
 

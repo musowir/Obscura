@@ -129,7 +129,7 @@ class CatalogDatabaseTest {
 
     private val activeConnections = mutableMapOf<String, TestDatabaseConnection>()
 
-    private fun testOpener(file: File, passphrase: ByteArray?): DatabaseConnection {
+    private fun testOpener(file: File, @Suppress("UNUSED_PARAMETER") passphrase: ByteArray?): DatabaseConnection {
         file.parentFile?.mkdirs()
         if (!file.exists()) {
             file.writeBytes(byteArrayOf(0x4F, 0x42, 0x53, 0x43)) // Valid marker

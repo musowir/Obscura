@@ -81,7 +81,6 @@ import com.obscura.gallery.core.crypto.Argon2KeyDerivation
 import com.obscura.gallery.core.crypto.PasscodePolicy
 import com.obscura.gallery.core.keystore.KeystoreDiagnostic
 import com.obscura.gallery.core.session.VaultSessionManager
-import com.obscura.gallery.crypto.BiometricKeyManager
 import com.obscura.gallery.crypto.SecureMemory
 import com.obscura.gallery.data.model.VaultSession
 import com.obscura.gallery.data.repository.VaultPreferences
@@ -93,7 +92,6 @@ import com.obscura.gallery.util.LauncherAliasManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import javax.crypto.spec.SecretKeySpec
 
 @Composable
 fun SettingsScreen(
@@ -102,6 +100,8 @@ fun SettingsScreen(
     onLockRequested: () -> Unit,
     onOpenIntruderLogs: () -> Unit = {},
     onOpenBackupRestore: () -> Unit = {},
+    onBiometricEnroll: (ByteArray, (Boolean) -> Unit) -> Unit = { _, done -> done(false) },
+    onBiometricDisable: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -238,26 +238,25 @@ fun SettingsScreen(
             SettingsToggleRow(
                 icon = Icons.Default.Fingerprint,
                 title = "Biometric unlock",
-                description = "Unlock with enrolled fingerprint or biometric hardware.",
+                description = "Bind vault unlock key to device biometric hardware.",
                 checked = isBiometrics,
                 onCheckedChange = { enabled ->
                     if (!isDecoy) {
                         if (enabled) {
                             val vmk = VaultSessionManager.keyMaterial?.withVmk { it.clone() }
                             if (vmk != null) {
-                                try {
-                                    val (wrapped, iv) = BiometricKeyManager.wrapMasterKey(SecretKeySpec(vmk, "AES"))
-                                    preferences.wrappedBiometricKey = wrapped
-                                    preferences.biometricIv = iv
-                                    preferences.isBiometricsEnabled = true
-                                    isBiometrics = true
-                                } catch (_: Exception) {
-                                } finally {
+                                onBiometricEnroll(vmk) { success ->
                                     SecureMemory.wipe(vmk)
+                                    isBiometrics = success
+                                    if (!success) {
+                                        scope.launch {
+                                            snackbarHostState.showSnackbar("Biometric enrollment not completed")
+                                        }
+                                    }
                                 }
                             }
                         } else {
-                            preferences.isBiometricsEnabled = false
+                            onBiometricDisable()
                             isBiometrics = false
                         }
                     } else {
@@ -728,21 +727,21 @@ private fun ConfigureDecoyDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    "Entering this 6-digit passcode on the lock screen opens a completely separate vault container.",
+                    "Entering this passcode on the lock screen opens a completely separate vault container.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 OutlinedTextField(
                     value = pin,
-                    onValueChange = { if (it.length <= 6 && it.all { c -> c.isDigit() }) pin = it },
-                    label = { Text("6-digit decoy passcode") },
+                    onValueChange = { if (it.length <= 16) pin = it },
+                    label = { Text("Decoy passcode (6+ chars)") },
                     visualTransformation = PasswordVisualTransformation(),
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
                     value = confirmPin,
-                    onValueChange = { if (it.length <= 6 && it.all { c -> c.isDigit() }) confirmPin = it },
+                    onValueChange = { if (it.length <= 16) confirmPin = it },
                     label = { Text("Confirm decoy passcode") },
                     visualTransformation = PasswordVisualTransformation(),
                     singleLine = true,
@@ -755,10 +754,10 @@ private fun ConfigureDecoyDialog(
         },
         confirmButton = {
             Button(onClick = {
-                val validation = PasscodePolicy.validate(pin.toCharArray())
-                if (pin.length != 6) {
-                    error = "Passcode must be 6 digits for the keypad."
-                } else if (!validation.isValid) {
+                val pinChars = pin.toCharArray()
+                val validation = PasscodePolicy.validate(pinChars)
+                SecureMemory.wipe(pinChars)
+                if (!validation.isValid) {
                     error = validation.reason ?: "Choose a stronger passcode."
                 } else if (pin != confirmPin) {
                     error = "Passcodes do not match."

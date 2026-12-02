@@ -3,6 +3,7 @@ package com.obscura.gallery.ui.screens.gallery
 import android.app.Application
 import android.content.Context
 import android.net.Uri
+import android.os.ParcelFileDescriptor
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.obscura.gallery.ObscuraApp
@@ -164,7 +165,7 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
                                 streamMethod = "openFileDescriptor"
                                 contentResolver.openFileDescriptor(uri, "r")?.let { pfd ->
                                     DebugLogger.d("GalleryVM", "openFileDescriptor succeeded for $uri, statSize=${pfd.statSize}")
-                                    FileInputStream(pfd.fileDescriptor)
+                                    ParcelFileDescriptor.AutoCloseInputStream(pfd)
                                 }
                             } catch (e: Exception) {
                                 DebugLogger.w("GalleryVM", "openFileDescriptor also threw exception for $uri: ${e.javaClass.simpleName} - ${e.message}")

@@ -24,8 +24,51 @@ class CatalogRecoveryManager(
     companion object {
         const val CATALOG_DB_NAME = "catalog.db"
 
+        @Volatile
+        private var sqlCipherLoaded = false
+
+        private fun ensureSqlCipherLoaded() {
+            if (!sqlCipherLoaded) {
+                synchronized(this) {
+                    if (!sqlCipherLoaded) {
+                        System.loadLibrary("sqlcipher")
+                        sqlCipherLoaded = true
+                    }
+                }
+            }
+        }
+
+        private fun isUnencryptedSqliteFile(file: File): Boolean {
+            if (!file.exists() || file.length() < 16) return false
+            val header = ByteArray(16)
+            file.inputStream().use { ins ->
+                if (ins.read(header) < 16) return false
+            }
+            return String(header, Charsets.US_ASCII) == "SQLite format 3\u0000"
+        }
+
         fun defaultOpener(file: File, passphrase: ByteArray?): DatabaseConnection {
             file.parentFile?.mkdirs()
+            if (passphrase != null && passphrase.isNotEmpty()) {
+                ensureSqlCipherLoaded()
+                if (isUnencryptedSqliteFile(file)) {
+                    // Upgrade from pre-SQLCipher development database: remove legacy plaintext DB file
+                    // so VaultRepository repopulates a 100% SQLCipher-encrypted database cleanly.
+                    file.delete()
+                    File(file.parentFile, "${file.name}-wal").delete()
+                    File(file.parentFile, "${file.name}-shm").delete()
+                }
+                val cipherDb = net.zetetic.database.sqlcipher.SQLiteDatabase.openOrCreateDatabase(
+                    file,
+                    passphrase,
+                    null,
+                    null
+                )
+                val connection = SqlCipherDatabaseConnection(cipherDb)
+                CatalogDatabase.initializeSchema(connection)
+                return connection
+            }
+
             val rawDb = SQLiteDatabase.openOrCreateDatabase(file, null)
             val connection = AndroidDatabaseConnection(rawDb)
             CatalogDatabase.initializeSchema(connection)

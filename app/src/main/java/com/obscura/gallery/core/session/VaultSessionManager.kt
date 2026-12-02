@@ -185,6 +185,7 @@ object VaultSessionManager {
     /**
      * Called when an activity stops. Locks immediately unless an explicit exemption is held.
      */
+    @Suppress("UNUSED_PARAMETER")
     fun onActivityStopped(activity: Activity?) {
         if (!hasActiveExemption()) {
             lock(force = false)

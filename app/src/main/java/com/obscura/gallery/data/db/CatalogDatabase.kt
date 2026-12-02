@@ -22,9 +22,35 @@ interface DatabaseConnection : Closeable {
 }
 
 /**
- * Standard Android SQLite connection wrapper.
+ * Standard Android SQLite connection wrapper (primarily for fallback / compatibility).
  */
 class AndroidDatabaseConnection(private val db: SQLiteDatabase) : DatabaseConnection {
+    override val isOpen: Boolean get() = db.isOpen
+    override fun enableWriteAheadLogging(): Boolean = db.enableWriteAheadLogging()
+    override fun execSQL(sql: String) = db.execSQL(sql)
+    override fun insert(table: String, conflictAlgorithm: Int, values: ContentValues): Long =
+        db.insertWithOnConflict(table, null, values, conflictAlgorithm)
+    override fun update(table: String, conflictAlgorithm: Int, values: ContentValues, whereClause: String?, whereArgs: Array<out Any?>?): Int {
+        val stringArgs = whereArgs?.map { it?.toString() }?.toTypedArray()
+        return db.updateWithOnConflict(table, values, whereClause, stringArgs, conflictAlgorithm)
+    }
+    override fun delete(table: String, whereClause: String?, whereArgs: Array<out Any?>?): Int {
+        val stringArgs = whereArgs?.map { it?.toString() }?.toTypedArray()
+        return db.delete(table, whereClause, stringArgs)
+    }
+    override fun query(sql: String, selectionArgs: Array<out Any?>?): Cursor {
+        val stringArgs = selectionArgs?.map { it?.toString() }?.toTypedArray()
+        return db.rawQuery(sql, stringArgs)
+    }
+    override fun close() = db.close()
+}
+
+/**
+ * Encrypted SQLCipher connection wrapper per Agent Brief §5 (P1-5).
+ */
+class SqlCipherDatabaseConnection(
+    private val db: net.zetetic.database.sqlcipher.SQLiteDatabase
+) : DatabaseConnection {
     override val isOpen: Boolean get() = db.isOpen
     override fun enableWriteAheadLogging(): Boolean = db.enableWriteAheadLogging()
     override fun execSQL(sql: String) = db.execSQL(sql)

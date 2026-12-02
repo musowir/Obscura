@@ -6,7 +6,6 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateZoom
@@ -202,12 +201,18 @@ fun GalleryScreen(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     if (isSelectionMode) {
                         IconButton(
-                            onClick = { viewModel.selectAll(mediaList.map { it.id }) },
+                            onClick = {
+                                if (selectedMediaIds.size == mediaList.size && mediaList.isNotEmpty()) {
+                                    viewModel.clearSelection()
+                                } else {
+                                    viewModel.selectAll(mediaList.map { it.id })
+                                }
+                            },
                             enabled = mediaList.isNotEmpty()
                         ) {
                             Icon(
                                 imageVector = Icons.Default.SelectAll,
-                                contentDescription = "Select all",
+                                contentDescription = "Toggle select all",
                                 tint = MaterialTheme.colorScheme.onBackground
                             )
                         }
@@ -611,19 +616,13 @@ fun GalleryScreen(
                                             color = if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent,
                                             shape = PhotoTileShape
                                         )
-                                        .combinedClickable(
-                                            onClick = {
-                                                if (isSelectionMode) {
-                                                    viewModel.toggleMediaSelection(item.id)
-                                                } else {
-                                                    onPhotoClick(item, mediaList)
-                                                }
-                                            },
-                                            onLongClick = {
-                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        .clickable {
+                                            if (isSelectionMode) {
                                                 viewModel.toggleMediaSelection(item.id)
+                                            } else {
+                                                onPhotoClick(item, mediaList)
                                             }
-                                        )
+                                        }
                                 ) {
                                     EncryptedThumbnail(
                                         media = item,
@@ -649,7 +648,7 @@ fun GalleryScreen(
                                             contentDescription = "Favorite",
                                             tint = FunctionalFavoriteDark,
                                             modifier = Modifier
-                                                .align(Alignment.BottomEnd)
+                                                .align(Alignment.TopStart)
                                                 .padding(6.dp)
                                                 .size(15.dp)
                                         )
@@ -923,6 +922,7 @@ private fun Modifier.dragSelectGrid(
 ): Modifier = this.pointerInput(orderedIds) {
     var anchorIndex: Int? = null
     var baseSelection: Set<String> = emptySet()
+    var togglingOffAnchor = false
 
     detectDragGesturesAfterLongPress(
         onDragStart = { startOffset ->
@@ -931,7 +931,9 @@ private fun Modifier.dragSelectGrid(
                 anchorIndex = hit
                 baseSelection = currentSelection()
                 val hitId = orderedIds[hit]
-                onSelectionChanged(baseSelection + hitId)
+                togglingOffAnchor = hitId in baseSelection
+                val next = if (togglingOffAnchor) baseSelection - hitId else baseSelection + hitId
+                onSelectionChanged(next)
                 onDragActivated()
             }
         },
@@ -942,10 +944,21 @@ private fun Modifier.dragSelectGrid(
             val low = min(anchor, hit)
             val high = max(anchor, hit)
             val rangeIds = orderedIds.subList(low, high + 1).toSet()
-            onSelectionChanged(baseSelection + rangeIds)
+            val next = if (togglingOffAnchor && hit == anchor) {
+                baseSelection - orderedIds[anchor]
+            } else {
+                baseSelection + rangeIds
+            }
+            onSelectionChanged(next)
         },
-        onDragEnd = { anchorIndex = null },
-        onDragCancel = { anchorIndex = null }
+        onDragEnd = {
+            anchorIndex = null
+            togglingOffAnchor = false
+        },
+        onDragCancel = {
+            anchorIndex = null
+            togglingOffAnchor = false
+        }
     )
 }
 

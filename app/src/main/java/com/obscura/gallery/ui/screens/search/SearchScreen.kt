@@ -240,7 +240,7 @@ fun SearchScreen(
                                 contentDescription = null,
                                 tint = FunctionalFavoriteDark,
                                 modifier = Modifier
-                                    .align(Alignment.BottomEnd)
+                                    .align(Alignment.TopStart)
                                     .padding(6.dp)
                                     .size(14.dp)
                             )

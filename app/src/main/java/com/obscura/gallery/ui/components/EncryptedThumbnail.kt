@@ -46,9 +46,9 @@ fun EncryptedThumbnail(
     modifier: Modifier = Modifier,
     contentScale: ContentScale = ContentScale.Crop
 ) {
-    var bitmap by remember(media.id) { mutableStateOf<Bitmap?>(null) }
+    var bitmap by remember(media.id, media.blobFileName) { mutableStateOf<Bitmap?>(null) }
 
-    LaunchedEffect(media.id) {
+    LaunchedEffect(media.id, media.blobFileName) {
         bitmap = repository.getThumbnail(media)
     }
 

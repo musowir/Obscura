@@ -32,6 +32,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.DriveFileMove
+import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
@@ -40,6 +41,7 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderOff
+import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PhotoAlbum
 import androidx.compose.material.icons.filled.RestoreFromTrash
@@ -59,6 +61,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -68,11 +71,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.obscura.gallery.ObscuraApp
 import com.obscura.gallery.data.model.Album
 import com.obscura.gallery.data.model.EncryptedMedia
 import com.obscura.gallery.data.repository.VaultRepository
@@ -81,6 +86,7 @@ import com.obscura.gallery.ui.designsystem.ControlShape
 import com.obscura.gallery.ui.designsystem.FunctionalFavoriteDark
 import com.obscura.gallery.ui.designsystem.PhotoTileShape
 import com.obscura.gallery.ui.designsystem.TabularFigures
+import com.obscura.gallery.ui.screens.gallery.GallerySortOrder
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -93,6 +99,8 @@ fun AlbumDetailScreen(
     onImportToAlbum: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
+    val preferences = (context.applicationContext as ObscuraApp).preferences
     val isTrash = album.id == EncryptedMedia.TRASH_ALBUM_ID
     val albums by repository.albums.collectAsState()
     val liveAlbum = albums.firstOrNull { it.id == album.id } ?: album
@@ -100,6 +108,19 @@ fun AlbumDetailScreen(
     val deletedList by repository.recentlyDeletedList.collectAsState()
     val scope = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
+
+    var gridColumns by remember { mutableIntStateOf(preferences.gridColumns) }
+    var sortOrder by remember {
+        mutableStateOf(
+            try {
+                GallerySortOrder.valueOf(preferences.sortOrder)
+            } catch (_: Exception) {
+                GallerySortOrder.NEWEST
+            }
+        )
+    }
+    var showGridMenu by remember { mutableStateOf(false) }
+    var showSortMenu by remember { mutableStateOf(false) }
 
     var selectedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     val isSelectionMode = selectedIds.isNotEmpty()
@@ -110,12 +131,17 @@ fun AlbumDetailScreen(
     var showEmptyTrashConfirm by remember { mutableStateOf(false) }
     var showMoveAlbumDialog by remember { mutableStateOf(false) }
 
-    val albumMedia = remember(liveAlbum.id, mediaList, deletedList) {
-        when (liveAlbum.id) {
+    val albumMedia = remember(liveAlbum.id, mediaList, deletedList, sortOrder) {
+        val raw = when (liveAlbum.id) {
             EncryptedMedia.DEFAULT_ALBUM_ID -> mediaList
             EncryptedMedia.FAVORITES_ALBUM_ID -> mediaList.filter { it.isFavorite }
             EncryptedMedia.TRASH_ALBUM_ID -> deletedList
             else -> mediaList.filter { it.albumId == liveAlbum.id }
+        }
+        when (sortOrder) {
+            GallerySortOrder.NEWEST -> raw.sortedByDescending { it.dateAdded }
+            GallerySortOrder.OLDEST -> raw.sortedBy { it.dateAdded }
+            GallerySortOrder.LARGEST -> raw.sortedByDescending { it.sizeBytes }
         }
     }
 
@@ -250,6 +276,59 @@ fun AlbumDetailScreen(
                 }
             } else {
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box {
+                        IconButton(onClick = { showGridMenu = true }) {
+                            Icon(Icons.Default.GridView, contentDescription = "Grid columns")
+                        }
+                        DropdownMenu(
+                            expanded = showGridMenu,
+                            onDismissRequest = { showGridMenu = false }
+                        ) {
+                            listOf(2, 3, 4, 5, 6).forEach { cols ->
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = "$cols columns",
+                                            color = if (cols == gridColumns) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                                        )
+                                    },
+                                    onClick = {
+                                        gridColumns = cols
+                                        preferences.gridColumns = cols
+                                        showGridMenu = false
+                                    }
+                                )
+                            }
+                        }
+                    }
+
+                    if (!isTrash) {
+                        Box {
+                            IconButton(onClick = { showSortMenu = true }) {
+                                Icon(Icons.AutoMirrored.Filled.Sort, contentDescription = "Sort order")
+                            }
+                            DropdownMenu(
+                                expanded = showSortMenu,
+                                onDismissRequest = { showSortMenu = false }
+                            ) {
+                                GallerySortOrder.entries.forEach { order ->
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                text = order.label,
+                                                color = if (order == sortOrder) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                                            )
+                                        },
+                                        onClick = {
+                                            sortOrder = order
+                                            showSortMenu = false
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+
                     if (!isTrash && liveAlbum.id != EncryptedMedia.FAVORITES_ALBUM_ID) {
                         IconButton(onClick = { onImportToAlbum(liveAlbum.id) }) {
                             Icon(
@@ -362,7 +441,7 @@ fun AlbumDetailScreen(
             }
         } else {
             LazyVerticalGrid(
-                columns = GridCells.Fixed(3),
+                columns = GridCells.Fixed(gridColumns),
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(4.dp),
                 horizontalArrangement = Arrangement.spacedBy(3.dp),
@@ -406,7 +485,7 @@ fun AlbumDetailScreen(
                                 contentDescription = null,
                                 tint = FunctionalFavoriteDark,
                                 modifier = Modifier
-                                    .align(Alignment.BottomEnd)
+                                    .align(Alignment.TopStart)
                                     .padding(6.dp)
                                     .size(15.dp)
                             )

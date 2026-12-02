@@ -18,8 +18,11 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -32,7 +35,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -78,6 +80,7 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -105,7 +108,6 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -126,7 +128,7 @@ import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import kotlin.math.roundToInt
+import kotlin.math.abs
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -146,17 +148,24 @@ fun MediaViewerScreen(
     val liveDeleted by repository.recentlyDeletedList.collectAsState()
     val snackbarHostState = remember { SnackbarHostState() }
 
-    val itemsList = remember(mediaList, liveMedia, liveDeleted, media.id) {
-        val liveById = (liveMedia + liveDeleted).associateBy { it.id }
+    val isTrashViewer = remember(media.id) { media.deletedAt != null }
+    var removedIds by remember(media.id) { mutableStateOf<Set<String>>(emptySet()) }
+
+    val itemsList = remember(mediaList, liveMedia, liveDeleted, media.id, removedIds) {
+        val livePool = if (isTrashViewer) liveDeleted else liveMedia
+        val liveById = livePool.associateBy { it.id }
         val base = if (mediaList.any { it.id == media.id }) mediaList else listOf(media)
-        base.map { item -> liveById[item.id] ?: item }
+        val updated = base.mapNotNull { item ->
+            if (item.id in removedIds) null else liveById[item.id] ?: item
+        }
+        updated.ifEmpty { listOf(media) }
     }
     val initialIndex = remember(media.id) {
         itemsList.indexOfFirst { it.id == media.id }.coerceAtLeast(0)
     }
     val pagerState = rememberPagerState(initialPage = initialIndex) { itemsList.size }
     val filmstripListState = rememberLazyListState()
-    val currentMedia = itemsList.getOrElse(pagerState.currentPage) { media }
+    val currentMedia = itemsList.getOrElse(pagerState.currentPage.coerceIn(0, itemsList.lastIndex)) { media }
 
     var showHud by remember { mutableStateOf(true) }
     var showMetadataSheet by remember { mutableStateOf(false) }
@@ -166,6 +175,10 @@ fun MediaViewerScreen(
     var isSlideshowActive by remember { mutableStateOf(false) }
     var isCurrentZoomed by remember { mutableStateOf(false) }
     var dismissDragOffsetY by remember { mutableFloatStateOf(0f) }
+
+    LaunchedEffect(pagerState.currentPage) {
+        isCurrentZoomed = false
+    }
 
     val dateFormat = remember { SimpleDateFormat("MMM d, yyyy", Locale.getDefault()) }
 
@@ -208,24 +221,32 @@ fun MediaViewerScreen(
         }
     }
 
+    val swipeAlpha = (1f - (dismissDragOffsetY.coerceAtLeast(0f) / 480f)).coerceIn(0.25f, 1f)
+
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(TrueDarkBackground)
-            .offset { IntOffset(0, dismissDragOffsetY.roundToInt()) }
+            .background(TrueDarkBackground.copy(alpha = swipeAlpha))
+            .graphicsLayer {
+                translationY = dismissDragOffsetY.coerceAtLeast(0f)
+                alpha = swipeAlpha
+            }
             .pointerInput(isCurrentZoomed) {
                 if (!isCurrentZoomed) {
                     detectVerticalDragGestures(
                         onDragEnd = {
-                            if (kotlin.math.abs(dismissDragOffsetY) > 220f) {
-                                onBack()
-                            } else {
-                                dismissDragOffsetY = 0f
+                            when {
+                                dismissDragOffsetY > 200f -> onBack()
+                                dismissDragOffsetY < -140f -> {
+                                    dismissDragOffsetY = 0f
+                                    showMetadataSheet = true
+                                }
+                                else -> dismissDragOffsetY = 0f
                             }
                         },
                         onDragCancel = { dismissDragOffsetY = 0f },
                         onVerticalDrag = { _, dragAmount ->
-                            dismissDragOffsetY = (dismissDragOffsetY + dragAmount).coerceIn(-500f, 500f)
+                            dismissDragOffsetY = (dismissDragOffsetY + dragAmount).coerceIn(-300f, 520f)
                         }
                     )
                 }
@@ -234,6 +255,7 @@ fun MediaViewerScreen(
             HorizontalPager(
                 state = pagerState,
                 userScrollEnabled = !isCurrentZoomed,
+                key = { page -> itemsList[page].id },
                 modifier = Modifier.fillMaxSize()
             ) { page ->
                 val pageMedia = itemsList[page]
@@ -243,6 +265,7 @@ fun MediaViewerScreen(
                         repository = repository,
                         isActivePage = (page == pagerState.currentPage),
                         showControls = showHud,
+                        hasFilmstrip = itemsList.size > 1,
                         onToggleHud = { showHud = !showHud },
                         onBack = onBack
                     )
@@ -606,10 +629,28 @@ fun MediaViewerScreen(
                     confirmButton = {
                         Button(
                             onClick = {
+                                val target = currentMedia
+                                val remainingCount = itemsList.size - 1
+                                val shouldPopBack = remainingCount <= 0
+                                showDeleteConfirm = false
                                 scope.launch {
-                                    repository.deleteMedia(currentMedia)
-                                    showDeleteConfirm = false
-                                    onBack()
+                                    repository.deleteMedia(target)
+                                    if (shouldPopBack) {
+                                        onBack()
+                                    } else {
+                                        removedIds = removedIds + target.id
+                                        if (!isAlreadyInTrash) {
+                                            val res = snackbarHostState.showSnackbar(
+                                                message = "Moved to Recently deleted",
+                                                actionLabel = "Undo",
+                                                duration = SnackbarDuration.Short
+                                            )
+                                            if (res == SnackbarResult.ActionPerformed) {
+                                                repository.restoreMedia(target)
+                                                removedIds = removedIds - target.id
+                                            }
+                                        }
+                                    }
                                 }
                             },
                             colors = ButtonDefaults.buttonColors(
@@ -646,16 +687,17 @@ private fun EncryptedImagePage(
     onZoomChanged: (Boolean) -> Unit,
     onBack: () -> Unit
 ) {
-    var fullBitmap by remember(media.id) { mutableStateOf<Bitmap?>(null) }
-    var isLoading by remember(media.id) { mutableStateOf(true) }
-    var scale by remember(media.id) { mutableFloatStateOf(1f) }
-    var offset by remember(media.id) { mutableStateOf(Offset.Zero) }
+    var fullBitmap by remember(media.id, media.blobFileName) { mutableStateOf<Bitmap?>(null) }
+    var isLoading by remember(media.id, media.blobFileName) { mutableStateOf(true) }
+    var scale by remember(media.id, media.blobFileName) { mutableFloatStateOf(1f) }
+    var offset by remember(media.id, media.blobFileName) { mutableStateOf(Offset.Zero) }
 
     LaunchedEffect(scale) {
         onZoomChanged(scale > 1.05f)
     }
 
-    LaunchedEffect(media.id) {
+    LaunchedEffect(media.id, media.blobFileName) {
+        isLoading = true
         withContext(Dispatchers.IO) {
             val payload = repository.getFullMedia(media)
             if (payload != null) {
@@ -669,7 +711,7 @@ private fun EncryptedImagePage(
         }
     }
 
-    DisposableEffect(media.id) {
+    DisposableEffect(media.id, media.blobFileName) {
         onDispose {
             fullBitmap?.recycle()
             fullBitmap = null
@@ -681,7 +723,7 @@ private fun EncryptedImagePage(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .pointerInput(media.id) {
+                    .pointerInput(media.id, media.blobFileName) {
                         detectTapGestures(
                             onTap = { onToggleHud() },
                             onDoubleTap = {
@@ -694,19 +736,47 @@ private fun EncryptedImagePage(
                             }
                         )
                     }
-                    .pointerInput(media.id) {
-                        detectTransformGestures { _, pan, zoom, _ ->
-                            scale = (scale * zoom).coerceIn(1f, 5f)
-                            if (scale > 1f) {
-                                val maxX = (fullBitmap!!.width * (scale - 1)) / 2f
-                                val maxY = (fullBitmap!!.height * (scale - 1)) / 2f
-                                offset = Offset(
-                                    x = (offset.x + pan.x).coerceIn(-maxX, maxX),
-                                    y = (offset.y + pan.y).coerceIn(-maxY, maxY)
-                                )
-                            } else {
-                                offset = Offset.Zero
-                            }
+                    .pointerInput(media.id, media.blobFileName) {
+                        awaitEachGesture {
+                            awaitFirstDown(requireUnconsumed = false)
+                            do {
+                                val event = awaitPointerEvent()
+                                val pressedCount = event.changes.count { it.pressed }
+                                if (pressedCount >= 2) {
+                                    val zoomChange = event.calculateZoom()
+                                    val panChange = event.calculatePan()
+                                    val newScale = (scale * zoomChange).coerceIn(1f, 5f)
+                                    scale = newScale
+                                    if (newScale > 1.02f) {
+                                        val maxX = ((fullBitmap?.width ?: 0) * (newScale - 1f)) / 2f
+                                        val maxY = ((fullBitmap?.height ?: 0) * (newScale - 1f)) / 2f
+                                        offset = Offset(
+                                            x = (offset.x + panChange.x).coerceIn(-maxX, maxX),
+                                            y = (offset.y + panChange.y).coerceIn(-maxY, maxY)
+                                        )
+                                    } else {
+                                        offset = Offset.Zero
+                                    }
+                                    event.changes.forEach { it.consume() }
+                                } else if (pressedCount == 1 && scale > 1.05f) {
+                                    val pan = event.calculatePan()
+                                    if (pan != Offset.Zero) {
+                                        val maxX = ((fullBitmap?.width ?: 0) * (scale - 1f)) / 2f
+                                        val maxY = ((fullBitmap?.height ?: 0) * (scale - 1f)) / 2f
+                                        val prevX = offset.x
+                                        val nextX = (prevX + pan.x).coerceIn(-maxX, maxX)
+                                        val nextY = (offset.y + pan.y).coerceIn(-maxY, maxY)
+                                        offset = Offset(nextX, nextY)
+                                        val hitHorizontalEdge = (pan.x > 0f && prevX >= maxX - 1f) ||
+                                            (pan.x < 0f && prevX <= -maxX + 1f)
+                                        if (!hitHorizontalEdge || abs(pan.y) > abs(pan.x)) {
+                                            event.changes.forEach { it.consume() }
+                                        }
+                                    }
+                                }
+                                // When at 1x zoom with 1 finger, leave pointer events unconsumed
+                                // so HorizontalPager swipes smoothly and vertical drag dismisses/opens info.
+                            } while (event.changes.any { it.pressed })
                         }
                     },
                 contentAlignment = Alignment.Center
@@ -766,6 +836,7 @@ private fun EncryptedVideoPage(
     repository: VaultRepository,
     isActivePage: Boolean,
     showControls: Boolean,
+    hasFilmstrip: Boolean,
     onToggleHud: () -> Unit,
     onBack: () -> Unit
 ) {
@@ -826,7 +897,9 @@ private fun EncryptedVideoPage(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .clickable { onToggleHud() },
+            .pointerInput(media.id) {
+                detectTapGestures(onTap = { onToggleHud() })
+            },
         contentAlignment = Alignment.Center
     ) {
         when {
@@ -920,12 +993,16 @@ private fun EncryptedVideoPage(
                             )
                         }
 
-                        // Scrubber bar just above bottom toolbar
+                        // Scrubber bar above filmstrip & bottom toolbar
                         Row(
                             modifier = Modifier
                                 .align(Alignment.BottomCenter)
                                 .navigationBarsPadding()
-                                .padding(start = 16.dp, end = 16.dp, bottom = 74.dp)
+                                .padding(
+                                    start = 16.dp,
+                                    end = 16.dp,
+                                    bottom = if (hasFilmstrip) 136.dp else 78.dp
+                                )
                                 .clip(RoundedCornerShape(16.dp))
                                 .background(Color.Black.copy(alpha = 0.65f))
                                 .padding(horizontal = 12.dp, vertical = 6.dp),
@@ -1001,9 +1078,9 @@ private fun FilmstripThumbnail(
     isSelected: Boolean,
     onClick: () -> Unit
 ) {
-    var thumb by remember(media.id) { mutableStateOf<Bitmap?>(null) }
+    var thumb by remember(media.id, media.blobFileName) { mutableStateOf<Bitmap?>(null) }
 
-    LaunchedEffect(media.id) {
+    LaunchedEffect(media.id, media.blobFileName) {
         thumb = repository.getThumbnail(media)
     }
 

@@ -278,6 +278,7 @@ class MainActivity : FragmentActivity() {
                     } else {
                         val isSelectionMode by galleryViewModel.isSelectionMode.collectAsState()
                         var viewerReturnScreen by remember { mutableStateOf<Screen>(Screen.Gallery) }
+                        var viewerSourceList by remember { mutableStateOf<List<EncryptedMedia>>(emptyList()) }
                         var showQuickAddMenu by remember { mutableStateOf(false) }
 
                         val showFloatingToolbar = (currentScreen is Screen.Gallery ||
@@ -312,6 +313,7 @@ class MainActivity : FragmentActivity() {
                                             viewModel = galleryViewModel,
                                             onPhotoClick = { media, list ->
                                                 viewerReturnScreen = Screen.Gallery
+                                                viewerSourceList = list
                                                 currentScreen = Screen.Viewer(media, list)
                                             },
                                             onLockRequested = { currentScreen = Screen.Gallery },
@@ -334,6 +336,7 @@ class MainActivity : FragmentActivity() {
                                             repository = repository,
                                             onPhotoClick = { media, list ->
                                                 viewerReturnScreen = Screen.AlbumDetail(screen.album)
+                                                viewerSourceList = list
                                                 currentScreen = Screen.Viewer(media, list)
                                             },
                                             onBack = { currentScreen = Screen.Albums },
@@ -348,6 +351,7 @@ class MainActivity : FragmentActivity() {
                                             repository = repository,
                                             onPhotoClick = { media, list ->
                                                 viewerReturnScreen = Screen.Search
+                                                viewerSourceList = list
                                                 currentScreen = Screen.Viewer(media, list)
                                             }
                                         )
@@ -363,17 +367,24 @@ class MainActivity : FragmentActivity() {
                                         )
                                     }
                                     is Screen.Editor -> {
+                                        val activeContext = viewerSourceList.ifEmpty { repository.mediaList.value }
                                         BackHandler {
-                                            currentScreen = Screen.Viewer(screen.media, repository.mediaList.value)
+                                            currentScreen = Screen.Viewer(screen.media, activeContext)
                                         }
                                         PhotoEditorScreen(
                                             media = screen.media,
                                             vaultRepository = repository,
                                             onBack = {
-                                                currentScreen = Screen.Viewer(screen.media, repository.mediaList.value)
+                                                currentScreen = Screen.Viewer(screen.media, activeContext)
                                             },
                                             onSaved = { saved ->
-                                                currentScreen = Screen.Viewer(saved, repository.mediaList.value)
+                                                val updatedList = if (activeContext.any { it.id == saved.id }) {
+                                                    activeContext.map { if (it.id == saved.id) saved else it }
+                                                } else {
+                                                    listOf(saved) + activeContext
+                                                }
+                                                viewerSourceList = updatedList
+                                                currentScreen = Screen.Viewer(saved, updatedList)
                                             }
                                         )
                                     }

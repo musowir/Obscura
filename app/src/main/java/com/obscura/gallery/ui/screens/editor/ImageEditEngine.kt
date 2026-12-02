@@ -176,8 +176,7 @@ object ImageEditEngine {
         ) {
             sampleSize *= 2
         }
-        val opts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
-        return BitmapFactory.decodeByteArray(sourceBytes, 0, sourceBytes.size, opts)
+        return com.obscura.gallery.util.ImageOrientationUtil.decodeOrientedBitmap(sourceBytes, sampleSize = sampleSize)
     }
 
     /**
@@ -188,7 +187,7 @@ object ImageEditEngine {
         state: ImageEditState,
         quality: Int = 92
     ): ByteArray? {
-        val original = BitmapFactory.decodeByteArray(sourceBytes, 0, sourceBytes.size) ?: return null
+        val original = com.obscura.gallery.util.ImageOrientationUtil.decodeOrientedBitmap(sourceBytes) ?: return null
         var oriented: Bitmap? = null
         var cropped: Bitmap? = null
         var output: Bitmap? = null

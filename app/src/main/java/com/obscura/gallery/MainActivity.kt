@@ -20,7 +20,7 @@ import androidx.biometric.BiometricPrompt
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -28,13 +28,12 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -43,10 +42,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -76,6 +73,8 @@ import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -477,6 +476,33 @@ class MainActivity : FragmentActivity() {
                                 }
                             }
 
+                            // Soft blurred atmospheric fade cushion where scrolling app content meets the floating dock
+                            AnimatedVisibility(
+                                visible = showFloatingToolbar,
+                                enter = fadeIn(),
+                                exit = fadeOut(),
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .fillMaxWidth()
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .navigationBarsPadding()
+                                        .height(104.dp)
+                                        .blur(18.dp)
+                                        .background(
+                                            Brush.verticalGradient(
+                                                colors = listOf(
+                                                    Color.Transparent,
+                                                    MaterialTheme.colorScheme.background.copy(alpha = 0.65f),
+                                                    MaterialTheme.colorScheme.background.copy(alpha = 0.94f)
+                                                )
+                                            )
+                                        )
+                                )
+                            }
+
                             // Floating Translucent M3 Expressive Bottom Toolbar + Detached Circular Action FAB
                             AnimatedVisibility(
                                 visible = showFloatingToolbar,
@@ -806,139 +832,178 @@ private fun LiquidFloatingNavBar(
         previousIndex = selectedIndex
     }
 
-    Box(modifier = modifier) {
-        // Soft blurred halo border ring around the floating pill bar
+    val targetStartFrac = selectedIndex.toFloat() / navItems.size.toFloat()
+    val targetEndFrac = (selectedIndex + 1).toFloat() / navItems.size.toFloat()
+
+    // Asymmetric droplet springs: leading edge shoots ahead while tail stretches organically
+    val startFrac by animateFloatAsState(
+        targetValue = targetStartFrac,
+        animationSpec = spring(
+            dampingRatio = 0.64f,
+            stiffness = if (movingRight) 210f else 560f
+        ),
+        label = "dropletStartFrac"
+    )
+    val endFrac by animateFloatAsState(
+        targetValue = targetEndFrac,
+        animationSpec = spring(
+            dampingRatio = 0.64f,
+            stiffness = if (movingRight) 560f else 210f
+        ),
+        label = "dropletEndFrac"
+    )
+
+    val dropletFill = MaterialTheme.colorScheme.primary.copy(alpha = 0.24f)
+    val dropletHighlight = MaterialTheme.colorScheme.primary.copy(alpha = 0.42f)
+
+    Surface(
+        shape = FloatingToolbarShape,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.80f),
+        shadowElevation = 12.dp,
+        border = BorderStroke(
+            width = 1.dp,
+            brush = Brush.verticalGradient(
+                listOf(
+                    Color.White.copy(alpha = 0.16f),
+                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                )
+            )
+        ),
+        modifier = modifier
+    ) {
         Box(
             modifier = Modifier
-                .matchParentSize()
+                .fillMaxWidth()
+                .height(58.dp)
                 .clip(FloatingToolbarShape)
-                .blur(12.dp)
-                .border(
-                    width = 2.5.dp,
-                    brush = Brush.linearGradient(
-                        listOf(
-                            MaterialTheme.colorScheme.primary.copy(alpha = 0.28f),
-                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.36f),
-                            MaterialTheme.colorScheme.primary.copy(alpha = 0.20f)
-                        )
-                    ),
-                    shape = FloatingToolbarShape
-                )
-        )
+        ) {
+            // Full-height morphing water-droplet indicator spanning 100% of active nav slot
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val w = size.width
+                val h = size.height
+                if (w <= 4f || h <= 4f) return@Canvas
 
-        Surface(
-            shape = FloatingToolbarShape,
-            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.88f),
-            shadowElevation = 12.dp,
-            border = BorderStroke(
-                width = 1.dp,
-                brush = Brush.verticalGradient(
-                    listOf(
-                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.72f),
-                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.28f)
+                val tabW = (w / navItems.size.toFloat()).coerceAtLeast(1f)
+                val bounds = computeLiquidDropletBounds(
+                    width = w,
+                    startFrac = startFrac,
+                    endFrac = endFrac,
+                    tabCount = navItems.size
+                )
+                val left = bounds.first
+                val right = bounds.second
+                val span = (right - left).coerceAtLeast(1f)
+                val stretch = (kotlin.math.abs(span - tabW) / tabW).coerceIn(0f, 1.5f)
+                val waistPinch = (h * 0.24f * stretch).coerceAtMost(h * 0.34f)
+                val r = (h / 2f).coerceAtMost(span / 2f)
+                val midX = (left + right) / 2f
+                val gradRadius = (span * 0.7f).takeIf { it.isFinite() && it > 1f } ?: 1f
+
+                val dropletPath = Path().apply {
+                    moveTo(left + r, 0f)
+                    // Top edge curves smoothly inward like stretched surface tension during transit
+                    cubicTo(
+                        left + span * 0.35f, waistPinch,
+                        left + span * 0.65f, waistPinch,
+                        right - r, 0f
+                    )
+                    // Rounded right cap
+                    cubicTo(
+                        right + r * 0.08f, 0f,
+                        right + r * 0.08f, h,
+                        right - r, h
+                    )
+                    // Bottom edge mirrors waist pinch cleanly
+                    cubicTo(
+                        left + span * 0.65f, h - waistPinch,
+                        left + span * 0.35f, h - waistPinch,
+                        left + r, h
+                    )
+                    // Rounded left cap
+                    cubicTo(
+                        left - r * 0.08f, h,
+                        left - r * 0.08f, 0f,
+                        left + r, 0f
+                    )
+                    close()
+                }
+
+                drawPath(
+                    path = dropletPath,
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            dropletFill.copy(alpha = 0.30f),
+                            dropletFill.copy(alpha = 0.18f)
+                        ),
+                        center = androidx.compose.ui.geometry.Offset(midX, h / 2f),
+                        radius = gradRadius
                     )
                 )
-            ),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            BoxWithConstraints(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 6.dp, vertical = 6.dp)
-                    .height(48.dp)
+                drawPath(
+                    path = dropletPath,
+                    color = dropletHighlight,
+                    style = Stroke(width = 1.dp.toPx())
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxSize(),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                val tabWidth = maxWidth / navItems.size
-                val targetStart = tabWidth * selectedIndex
-                val targetEnd = targetStart + tabWidth
-
-                // Staggered stiffness creates an elastic liquid-droplet stretch during transitions
-                val animatedStart by animateDpAsState(
-                    targetValue = targetStart,
-                    animationSpec = spring(
-                        dampingRatio = 0.76f,
-                        stiffness = if (movingRight) 290f else 620f
-                    ),
-                    label = "liquidStart"
-                )
-                val animatedEnd by animateDpAsState(
-                    targetValue = targetEnd,
-                    animationSpec = spring(
-                        dampingRatio = 0.76f,
-                        stiffness = if (movingRight) 620f else 290f
-                    ),
-                    label = "liquidEnd"
-                )
-                val pillWidth = (animatedEnd - animatedStart).coerceAtLeast(tabWidth * 0.75f)
-
-                // Soft blurred outer rim glow under the active liquid capsule
-                Box(
-                    modifier = Modifier
-                        .offset(x = animatedStart)
-                        .width(pillWidth)
-                        .fillMaxHeight()
-                        .padding(2.dp)
-                        .clip(FloatingToolbarShape)
-                        .blur(6.dp)
-                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.22f))
-                )
-
-                // Crisp liquid glass capsule
-                Box(
-                    modifier = Modifier
-                        .offset(x = animatedStart)
-                        .width(pillWidth)
-                        .fillMaxHeight()
-                        .padding(2.dp)
-                        .clip(FloatingToolbarShape)
-                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.16f))
-                        .border(
-                            width = 0.75.dp,
-                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
-                            shape = FloatingToolbarShape
-                        )
-                )
-
-                Row(
-                    modifier = Modifier.fillMaxSize(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    navItems.forEachIndexed { index, (icon, label) ->
-                        val isSelected = index == selectedIndex
-                        val contentColor by animateColorAsState(
-                            targetValue = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                            animationSpec = tween(durationMillis = 180),
-                            label = "navItemColor"
-                        )
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.Center,
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight()
-                                .clip(FloatingToolbarShape)
-                                .clickable(
-                                    interactionSource = remember { MutableInteractionSource() },
-                                    indication = null,
-                                    onClick = { onSelect(index) }
-                                )
-                        ) {
-                            Icon(
-                                imageVector = icon,
-                                contentDescription = label,
-                                tint = contentColor,
-                                modifier = Modifier.size(20.dp)
+                navItems.forEachIndexed { index, (icon, label) ->
+                    val isSelected = index == selectedIndex
+                    val contentColor by animateColorAsState(
+                        targetValue = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        animationSpec = tween(durationMillis = 180),
+                        label = "navItemColor"
+                    )
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .clip(FloatingToolbarShape)
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = { onSelect(index) }
                             )
-                            Spacer(modifier = Modifier.height(2.dp))
-                            Text(
-                                text = label,
-                                fontSize = 10.sp,
-                                color = contentColor,
-                                maxLines = 1
-                            )
-                        }
+                    ) {
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = label,
+                            tint = contentColor,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = label,
+                            fontSize = 10.sp,
+                            color = contentColor,
+                            maxLines = 1
+                        )
                     }
                 }
             }
         }
     }
+}
+
+internal fun computeLiquidDropletBounds(
+    width: Float,
+    startFrac: Float,
+    endFrac: Float,
+    tabCount: Int
+): Pair<Float, Float> {
+    if (!width.isFinite() || width <= 0f || tabCount <= 0) return 0f to 1f
+    val tabW = (width / tabCount.toFloat()).coerceAtLeast(1f)
+    val minSpan = (tabW * 0.45f).coerceAtMost(width * 0.5f)
+    val maxLeft = (width - minSpan).coerceAtLeast(0f)
+    val safeStart = if (startFrac.isFinite()) startFrac else 0f
+    val safeEnd = if (endFrac.isFinite()) endFrac else safeStart + (1f / tabCount)
+    val left = (safeStart * width).coerceIn(0f, maxLeft)
+    val minRight = (left + minSpan).coerceAtMost(width)
+    val right = (safeEnd * width).coerceIn(minRight, width)
+    return left to right
 }

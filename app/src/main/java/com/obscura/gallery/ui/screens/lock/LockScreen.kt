@@ -238,9 +238,11 @@ fun LockScreen(
                             isVaultInitialized = true
                             haptics.onVaultUnlockSuccess()
                             isUnlocking = true
-                            if (!reducedMotion) delay(340L)
+                            if (!reducedMotion) delay(500L)
                             VaultSession.unlock(unlockRes.vmk, isDecoy = false)
-                            repository.loadCatalog(isDecoy = false)
+                            withContext(kotlinx.coroutines.NonCancellable) {
+                                repository.loadCatalog(isDecoy = false)
+                            }
 
                             // Prompt hardware CryptoObject biometric binding once; user may skip
                             onBiometricEnroll(vmkCopyForBio) { _ ->
@@ -278,9 +280,11 @@ fun LockScreen(
                         attemptLimiter.recordSuccessfulUnlock()
                         haptics.onVaultUnlockSuccess()
                         isUnlocking = true
-                        if (!reducedMotion) delay(340L)
+                        if (!reducedMotion) delay(500L)
                         VaultSession.unlock(result.vmk, isDecoy = !result.isPrimary)
-                        repository.loadCatalog(isDecoy = !result.isPrimary)
+                        withContext(kotlinx.coroutines.NonCancellable) {
+                            repository.loadCatalog(isDecoy = !result.isPrimary)
+                        }
                         onUnlocked()
                     }
                     is VaultContainerManager.UnlockResult.Failure -> {
@@ -322,13 +326,13 @@ fun LockScreen(
     }
 
     val unlockScale by androidx.compose.animation.core.animateFloatAsState(
-        targetValue = if (isUnlocking) 1.06f else 1f,
-        animationSpec = if (reducedMotion) snap() else tween(320),
+        targetValue = if (isUnlocking) 1.08f else 1f,
+        animationSpec = if (reducedMotion) snap() else tween(420),
         label = "lockExitScale"
     )
     val unlockAlpha by androidx.compose.animation.core.animateFloatAsState(
         targetValue = if (isUnlocking) 0f else 1f,
-        animationSpec = if (reducedMotion) snap() else tween(320),
+        animationSpec = if (reducedMotion) snap() else tween(420),
         label = "lockExitAlpha"
     )
     val apertureState = when {

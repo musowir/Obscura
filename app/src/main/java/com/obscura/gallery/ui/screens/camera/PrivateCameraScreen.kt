@@ -9,13 +9,14 @@ import android.graphics.BitmapFactory
 import android.graphics.ImageFormat
 import android.graphics.Matrix
 import android.graphics.Rect
-import android.graphics.RectF
 import android.graphics.SurfaceTexture
 import android.hardware.camera2.CameraCaptureSession
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraDevice
 import android.hardware.camera2.CameraManager
 import android.hardware.camera2.CaptureRequest
+import android.hardware.camera2.CaptureResult
+import android.hardware.camera2.TotalCaptureResult
 import android.hardware.camera2.params.MeteringRectangle
 import android.media.ImageReader
 import android.media.MediaRecorder
@@ -48,6 +49,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -110,10 +112,13 @@ import com.obscura.gallery.ui.components.EncryptedThumbnail
 import com.obscura.gallery.ui.designsystem.TabularFigures
 import com.obscura.gallery.ui.designsystem.TrueDarkBackground
 import com.obscura.gallery.util.DebugLogger
+import com.obscura.gallery.util.ImageOrientationUtil
 import kotlinx.coroutines.delay
 import java.io.File
 import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 enum class CameraCaptureMode {
@@ -292,113 +297,123 @@ fun PrivateCameraScreen(
                 }
             }
         } else {
-            // Viewfinder TextureView + Pinch Zoom + Tap-to-Focus
+            // Viewfinder TextureView sized cleanly to true 3:4 sensor FOV (or 9:16 video) without double crop
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .pointerInput(capabilities.maxZoom, useFrontCamera) {
-                        detectTapGestures(
-                            onTap = { tap ->
-                                focusTapPoint = tap
-                                showExposureSlider = capabilities.exposureRange.upper > capabilities.exposureRange.lower
-                                val nx = (tap.x / size.width.toFloat()).coerceIn(0f, 1f)
-                                val ny = (tap.y / size.height.toFloat()).coerceIn(0f, 1f)
-                                cameraController.focusAt(nx, ny)
-                            }
-                        )
-                    }
-                    .pointerInput(capabilities.minZoom, capabilities.maxZoom) {
-                        awaitEachGesture {
-                            awaitFirstDown(requireUnconsumed = false)
-                            do {
-                                val event = awaitPointerEvent()
-                                val pressedCount = event.changes.count { it.pressed }
-                                if (pressedCount >= 2 && capabilities.maxZoom > 1.05f) {
-                                    val z = event.calculateZoom()
-                                    if (z != 1f) {
-                                        val nextZoom = (zoomRatio * z).coerceIn(capabilities.minZoom, capabilities.maxZoom)
-                                        zoomRatio = nextZoom
-                                        cameraController.setZoomRatio(nextZoom)
-                                        event.changes.forEach { it.consume() }
-                                    }
-                                }
-                            } while (event.changes.any { it.pressed })
-                        }
-                    }
+                    .statusBarsPadding()
+                    .padding(top = 60.dp, bottom = 148.dp),
+                contentAlignment = Alignment.Center
             ) {
-                AndroidView(
-                    factory = { ctx ->
-                        TextureView(ctx).apply {
-                            surfaceTextureListener = object : TextureView.SurfaceTextureListener {
-                                override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) {
-                                    cameraController.attachSurface(this@apply, useFrontCamera)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(if (captureMode == CameraCaptureMode.PHOTO) 3f / 4f else 9f / 16f)
+                        .clip(RoundedCornerShape(18.dp))
+                        .pointerInput(capabilities.maxZoom, useFrontCamera) {
+                            detectTapGestures(
+                                onTap = { tap ->
+                                    focusTapPoint = tap
+                                    showExposureSlider = capabilities.exposureRange.upper > capabilities.exposureRange.lower
+                                    val nx = (tap.x / size.width.toFloat()).coerceIn(0f, 1f)
+                                    val ny = (tap.y / size.height.toFloat()).coerceIn(0f, 1f)
+                                    cameraController.focusAt(nx, ny)
                                 }
-
-                                override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) {
-                                    cameraController.configureTransform(this@apply, w, h)
-                                }
-
-                                override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
-                                    cameraController.closeCamera()
-                                    return true
-                                }
-
-                                override fun onSurfaceTextureUpdated(st: SurfaceTexture) {}
+                            )
+                        }
+                        .pointerInput(capabilities.minZoom, capabilities.maxZoom) {
+                            awaitEachGesture {
+                                awaitFirstDown(requireUnconsumed = false)
+                                do {
+                                    val event = awaitPointerEvent()
+                                    val pressedCount = event.changes.count { it.pressed }
+                                    if (pressedCount >= 2 && capabilities.maxZoom > capabilities.minZoom + 0.05f) {
+                                        val z = event.calculateZoom()
+                                        if (z != 1f) {
+                                            val nextZoom = (zoomRatio * z).coerceIn(capabilities.minZoom, capabilities.maxZoom)
+                                            zoomRatio = nextZoom
+                                            cameraController.setZoomRatio(nextZoom)
+                                            event.changes.forEach { it.consume() }
+                                        }
+                                    }
+                                } while (event.changes.any { it.pressed })
                             }
                         }
-                    },
-                    update = { textureView ->
-                        if (textureView.isAvailable && !isRecording) {
-                            cameraController.switchLensIfNeeded(textureView, useFrontCamera)
-                        }
-                    },
-                    modifier = Modifier.fillMaxSize()
-                )
+                ) {
+                    AndroidView(
+                        factory = { ctx ->
+                            TextureView(ctx).apply {
+                                surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+                                    override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) {
+                                        cameraController.attachSurface(this@apply, useFrontCamera)
+                                    }
 
-                // Rule of thirds 3x3 grid overlay
-                if (showGridLines) {
-                    Canvas(modifier = Modifier.fillMaxSize()) {
-                        val lineColor = Color.White.copy(alpha = 0.28f)
-                        val stroke = 1.dp.toPx()
-                        for (i in 1..2) {
-                            val gx = size.width * i / 3f
-                            val gy = size.height * i / 3f
-                            drawLine(lineColor, Offset(gx, 0f), Offset(gx, size.height), strokeWidth = stroke)
-                            drawLine(lineColor, Offset(0f, gy), Offset(size.width, gy), strokeWidth = stroke)
+                                    override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) {
+                                        cameraController.configureTransform(this@apply, w, h)
+                                    }
+
+                                    override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
+                                        cameraController.closeCamera()
+                                        return true
+                                    }
+
+                                    override fun onSurfaceTextureUpdated(st: SurfaceTexture) {}
+                                }
+                            }
+                        },
+                        update = { textureView ->
+                            if (textureView.isAvailable && !isRecording) {
+                                cameraController.switchLensIfNeeded(textureView, useFrontCamera)
+                            }
+                        },
+                        modifier = Modifier.fillMaxSize()
+                    )
+
+                    // Rule of thirds 3x3 grid overlay
+                    if (showGridLines) {
+                        Canvas(modifier = Modifier.fillMaxSize()) {
+                            val lineColor = Color.White.copy(alpha = 0.28f)
+                            val stroke = 1.dp.toPx()
+                            for (i in 1..2) {
+                                val gx = size.width * i / 3f
+                                val gy = size.height * i / 3f
+                                drawLine(lineColor, Offset(gx, 0f), Offset(gx, size.height), strokeWidth = stroke)
+                                drawLine(lineColor, Offset(0f, gy), Offset(size.width, gy), strokeWidth = stroke)
+                            }
                         }
                     }
-                }
 
-                // Focus Reticle at tap coordinate
-                val tap = focusTapPoint
-                if (tap != null) {
-                    val reticleRadius by animateFloatAsState(
-                        targetValue = 30f,
-                        animationSpec = tween(180),
-                        label = "focusReticle"
-                    )
-                    Canvas(modifier = Modifier.fillMaxSize()) {
-                        drawCircle(
-                            color = Color(0xFFFFD54F),
-                            radius = reticleRadius.dp.toPx(),
-                            center = tap,
-                            style = Stroke(width = 2.dp.toPx())
+                    // Focus Reticle at tap coordinate
+                    val tap = focusTapPoint
+                    if (tap != null) {
+                        val reticleRadius by animateFloatAsState(
+                            targetValue = 30f,
+                            animationSpec = tween(180),
+                            label = "focusReticle"
                         )
-                        drawCircle(
-                            color = Color(0xFFFFD54F).copy(alpha = 0.35f),
-                            radius = 4.dp.toPx(),
-                            center = tap
+                        Canvas(modifier = Modifier.fillMaxSize()) {
+                            drawCircle(
+                                color = Color(0xFFFFD54F),
+                                radius = reticleRadius.dp.toPx(),
+                                center = tap,
+                                style = Stroke(width = 2.dp.toPx())
+                            )
+                            drawCircle(
+                                color = Color(0xFFFFD54F).copy(alpha = 0.35f),
+                                radius = 4.dp.toPx(),
+                                center = tap
+                            )
+                        }
+                    }
+
+                    // Brief shutter blackout flash on capture
+                    if (shutterFlash) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(Color.Black.copy(alpha = 0.65f))
                         )
                     }
-                }
-
-                // Brief shutter blackout flash on capture
-                if (shutterFlash) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(Color.Black.copy(alpha = 0.65f))
-                    )
                 }
             }
 
@@ -570,9 +585,10 @@ fun PrivateCameraScreen(
                     .align(Alignment.BottomCenter),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                // Quick Zoom Ratio Pills (when device supports digital/optical zoom > 1x)
-                if (capabilities.maxZoom > 1.2f) {
+                // Quick Zoom Ratio Pills (includes ultrawide < 1x if supported)
+                if (capabilities.maxZoom > 1.2f || capabilities.minZoom < 0.85f) {
                     val quickStops = buildList {
+                        if (capabilities.minZoom < 0.85f) add(capabilities.minZoom)
                         add(1.0f)
                         if (capabilities.maxZoom >= 2.0f) add(2.0f)
                         if (capabilities.maxZoom >= 3.0f) add(3.0f)
@@ -589,9 +605,11 @@ fun PrivateCameraScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             quickStops.forEach { stop ->
-                                val isNearStop = kotlin.math.abs(zoomRatio - stop) < 0.25f
+                                val isNearStop = abs(zoomRatio - stop) < 0.2f
                                 val label = if (isNearStop) {
                                     String.format(Locale.US, "%.1fx", zoomRatio)
+                                } else if (stop < 1.0f) {
+                                    String.format(Locale.US, "%.1fx", stop)
                                 } else {
                                     "${stop.toInt()}x"
                                 }
@@ -705,9 +723,9 @@ fun PrivateCameraScreen(
                                     isCapturing = true
                                     shutterFlash = true
                                     statusText = "Encrypting..."
-                                    cameraController.capturePhoto { jpegBytes, orientDeg ->
+                                    cameraController.capturePhoto { jpegBytes ->
                                         if (jpegBytes != null) {
-                                            val thumbBmp = decodePreviewThumbnail(jpegBytes, orientDeg)
+                                            val thumbBmp = decodePreviewThumbnail(jpegBytes)
                                             if (thumbBmp != null) {
                                                 instantPreviewBitmap?.recycle()
                                                 instantPreviewBitmap = thumbBmp
@@ -805,7 +823,7 @@ fun PrivateCameraScreen(
     }
 }
 
-private fun decodePreviewThumbnail(jpegBytes: ByteArray, rotationDegrees: Int): Bitmap? {
+private fun decodePreviewThumbnail(jpegBytes: ByteArray): Bitmap? {
     return try {
         val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(jpegBytes, 0, jpegBytes.size, opts)
@@ -813,22 +831,7 @@ private fun decodePreviewThumbnail(jpegBytes: ByteArray, rotationDegrees: Int): 
         while (opts.outWidth / (sample * 2) >= 240 && opts.outHeight / (sample * 2) >= 240) {
             sample *= 2
         }
-        val decoded = BitmapFactory.decodeByteArray(
-            jpegBytes,
-            0,
-            jpegBytes.size,
-            BitmapFactory.Options().apply { inSampleSize = sample }
-        ) ?: return null
-
-        val normRot = ((rotationDegrees % 360) + 360) % 360
-        if (normRot == 0) {
-            decoded
-        } else {
-            val mat = Matrix().apply { postRotate(normRot.toFloat()) }
-            val rotated = Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height, mat, true)
-            if (rotated !== decoded) decoded.recycle()
-            rotated
-        }
+        ImageOrientationUtil.decodeOrientedBitmap(jpegBytes, sampleSize = sample)
     } catch (_: Throwable) {
         null
     }
@@ -926,10 +929,21 @@ private class PrivateCameraController(
 
         val map = chars.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
         val previewChoices = map?.getOutputSizes(SurfaceTexture::class.java)
-        previewSize = previewChoices?.firstOrNull { it.width <= 1920 && it.height <= 1080 } ?: Size(1280, 720)
+        // Prefer full 4:3 sensor aspect so 1x does not crop off sides relative to active array
+        val fourByThreePreviews = previewChoices?.filter {
+            it.width <= 1920 && it.height <= 1440 && abs((it.width.toFloat() / it.height.toFloat()) - (4f / 3f)) < 0.08f
+        }
+        previewSize = fourByThreePreviews?.maxByOrNull { it.width * it.height }
+            ?: previewChoices?.firstOrNull { it.width <= 1920 && it.height <= 1080 }
+            ?: Size(1280, 960)
 
         val jpegSizes = map?.getOutputSizes(ImageFormat.JPEG)
-        val photoSize = jpegSizes?.firstOrNull { it.width <= 2560 && it.height <= 1920 } ?: Size(1920, 1080)
+        val fourByThreeJpegs = jpegSizes?.filter {
+            it.width <= 4096 && it.height <= 3072 && abs((it.width.toFloat() / it.height.toFloat()) - (4f / 3f)) < 0.08f
+        }
+        val photoSize = fourByThreeJpegs?.maxByOrNull { it.width * it.height }
+            ?: jpegSizes?.firstOrNull { it.width <= 2560 && it.height <= 1920 }
+            ?: Size(1920, 1440)
         imageReader?.close()
         imageReader = ImageReader.newInstance(photoSize.width, photoSize.height, ImageFormat.JPEG, 2)
 
@@ -1104,54 +1118,114 @@ private class PrivateCameraController(
     fun configureTransform(textureView: TextureView, viewWidth: Int, viewHeight: Int) {
         if (viewWidth == 0 || viewHeight == 0) return
         val matrix = Matrix()
-        val viewRect = RectF(0f, 0f, viewWidth.toFloat(), viewHeight.toFloat())
-        val bufferRect = RectF(0f, 0f, previewSize.height.toFloat(), previewSize.width.toFloat())
-        val centerX = viewRect.centerX()
-        val centerY = viewRect.centerY()
-        bufferRect.offset(centerX - bufferRect.centerX(), centerY - bufferRect.centerY())
-        matrix.setRectToRect(viewRect, bufferRect, Matrix.ScaleToFit.FILL)
-        val scale = maxOf(
-            viewHeight.toFloat() / previewSize.height,
-            viewWidth.toFloat() / previewSize.width
-        )
-        matrix.postScale(scale, scale, centerX, centerY)
+        val bufPortraitW = previewSize.height.toFloat().coerceAtLeast(1f)
+        val bufPortraitH = previewSize.width.toFloat().coerceAtLeast(1f)
+        val bufAspect = bufPortraitW / bufPortraitH
+        val viewAspect = viewWidth.toFloat() / viewHeight.toFloat().coerceAtLeast(1f)
+
+        // TextureView naturally stretches buffer to view bounds; only undo excess aspect stretch!
+        val scaleX = if (viewAspect < bufAspect) bufAspect / viewAspect else 1f
+        val scaleY = if (viewAspect > bufAspect) viewAspect / bufAspect else 1f
+        matrix.setScale(scaleX, scaleY, viewWidth / 2f, viewHeight / 2f)
         textureView.post { textureView.setTransform(matrix) }
     }
 
-    fun capturePhoto(onResult: (ByteArray?, Int) -> Unit) {
+    fun capturePhoto(onResult: (ByteArray?) -> Unit) {
         val camera = cameraDevice
         val session = captureSession
         val reader = imageReader
         if (camera == null || session == null || reader == null) {
-            onResult(null, sensorOrientation)
+            onResult(null)
             return
         }
 
-        reader.setOnImageAvailableListener({ r ->
-            val img = r.acquireLatestImage()
-            if (img != null) {
-                val bytes = try {
-                    val buf = img.planes[0].buffer
-                    ByteArray(buf.remaining()).also { buf.get(it) }
-                } finally {
-                    img.close()
+        val captured = AtomicBoolean(false)
+        fun fireStillCapture() {
+            if (!captured.compareAndSet(false, true)) return
+            reader.setOnImageAvailableListener({ r ->
+                val img = r.acquireLatestImage()
+                if (img != null) {
+                    val bytes = try {
+                        val buf = img.planes[0].buffer
+                        ByteArray(buf.remaining()).also { buf.get(it) }
+                    } finally {
+                        img.close()
+                    }
+                    onResult(bytes)
+                } else {
+                    onResult(null)
                 }
-                onResult(bytes, sensorOrientation)
-            } else {
-                onResult(null, sensorOrientation)
-            }
-        }, bgHandler)
+            }, bgHandler)
 
-        try {
-            val captureBuilder = camera.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE).apply {
-                addTarget(reader.surface)
-                applyCameraControls(this)
-                set(CaptureRequest.JPEG_ORIENTATION, sensorOrientation)
+            try {
+                val captureBuilder = camera.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE).apply {
+                    addTarget(reader.surface)
+                    applyCameraControls(this)
+                    set(CaptureRequest.JPEG_ORIENTATION, sensorOrientation)
+                }
+                session.capture(captureBuilder.build(), object : CameraCaptureSession.CaptureCallback() {
+                    override fun onCaptureCompleted(
+                        session: CameraCaptureSession,
+                        request: CaptureRequest,
+                        result: TotalCaptureResult
+                    ) {
+                        refreshRepeatingPreview()
+                    }
+                }, bgHandler)
+            } catch (e: Exception) {
+                DebugLogger.e("PrivateCamera", "Photo capture failed", e)
+                onResult(null)
             }
-            session.capture(captureBuilder.build(), null, bgHandler)
+        }
+
+        val needsPrecapture = currentCapabilities.hasFlash &&
+            (currentFlashMode == CameraFlashMode.ON || currentFlashMode == CameraFlashMode.AUTO)
+
+        if (!needsPrecapture) {
+            fireStillCapture()
+            return
+        }
+
+        val previewSurface = activePreviewSurface
+        if (previewSurface == null) {
+            fireStillCapture()
+            return
+        }
+
+        // Run AOSP Camera2 AE Precapture sequence so hardware LED/pre-flash actually fires
+        try {
+            val precaptureReq = camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
+                addTarget(previewSurface)
+                applyCameraControls(this)
+                set(CaptureRequest.CONTROL_AE_PRECAPTURE_TRIGGER, CaptureRequest.CONTROL_AE_PRECAPTURE_TRIGGER_START)
+            }.build()
+
+            session.capture(precaptureReq, object : CameraCaptureSession.CaptureCallback() {
+                private fun checkAeState(result: CaptureResult) {
+                    val aeState = result.get(CaptureResult.CONTROL_AE_STATE)
+                    if (aeState == null ||
+                        aeState == CaptureResult.CONTROL_AE_STATE_CONVERGED ||
+                        aeState == CaptureResult.CONTROL_AE_STATE_FLASH_REQUIRED ||
+                        aeState == CaptureResult.CONTROL_AE_STATE_LOCKED
+                    ) {
+                        fireStillCapture()
+                    }
+                }
+
+                override fun onCaptureProgressed(s: CameraCaptureSession, r: CaptureRequest, pr: CaptureResult) {
+                    checkAeState(pr)
+                }
+
+                override fun onCaptureCompleted(s: CameraCaptureSession, r: CaptureRequest, tr: TotalCaptureResult) {
+                    fireStillCapture()
+                }
+            }, bgHandler)
+
+            // Safety timeout guarantees still capture fires even on quirky HALs
+            bgHandler?.postDelayed({ fireStillCapture() }, 700L)
         } catch (e: Exception) {
-            DebugLogger.e("PrivateCamera", "Photo capture failed", e)
-            onResult(null, sensorOrientation)
+            DebugLogger.w("PrivateCamera", "Flash precapture fallback: ${e.message}")
+            fireStillCapture()
         }
     }
 

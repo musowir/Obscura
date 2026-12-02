@@ -522,16 +522,24 @@ class VaultRepository(private val context: Context) {
         val mediaId = UUID.randomUUID().toString()
         val blobId = UUID.randomUUID().toString().replace("-", "")
 
-        val rawImageBytes = try {
+        val decodedBytes = try {
             inputStream.readBytes()
         } catch (t: Throwable) {
             DebugLogger.e("VaultRepo", "Error reading bytes from inputStream for mediaId=$mediaId", t)
             throw t
         }
 
-        if (rawImageBytes.isEmpty()) {
+        if (decodedBytes.isEmpty()) {
             DebugLogger.w("VaultRepo", "rawImageBytes is 0 bytes! Cannot import empty stream.")
             return@withContext null
+        }
+
+        val rawImageBytes = com.obscura.gallery.util.ImageOrientationUtil.normalizeJpegOrientationIfNeeded(
+            decodedBytes,
+            originalMimeType
+        )
+        if (rawImageBytes !== decodedBytes) {
+            SecureMemory.wipe(decodedBytes)
         }
 
         val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -542,7 +550,10 @@ class VaultRepository(private val context: Context) {
         val thumbOptions = BitmapFactory.Options().apply {
             inSampleSize = calculateInSampleSize(options, 360, 360)
         }
-        var thumbBitmap = BitmapFactory.decodeByteArray(rawImageBytes, 0, rawImageBytes.size, thumbOptions)
+        var thumbBitmap = com.obscura.gallery.util.ImageOrientationUtil.decodeOrientedBitmap(
+            rawImageBytes,
+            sampleSize = thumbOptions.inSampleSize
+        )
         if (thumbBitmap == null) {
             thumbBitmap = createFallbackThumbnailBitmap()
         }
@@ -816,7 +827,10 @@ class VaultRepository(private val context: Context) {
             val opts = BitmapFactory.Options().apply {
                 inSampleSize = calculateInSampleSize(boundsOptions, 360, 360)
             }
-            val bitmap = BitmapFactory.decodeByteArray(payload.fullImageBytes, 0, payload.fullImageBytes.size, opts)
+            val bitmap = com.obscura.gallery.util.ImageOrientationUtil.decodeOrientedBitmap(
+                payload.fullImageBytes,
+                sampleSize = opts.inSampleSize
+            )
             if (bitmap != null) {
                 thumbnailCache.put(media.id, bitmap)
                 try {

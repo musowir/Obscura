@@ -3,30 +3,35 @@ package com.obscura.gallery.ui.components
 import android.provider.Settings
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import com.obscura.gallery.ui.designsystem.ObscuraMotion
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -37,8 +42,8 @@ enum class ApertureState {
 }
 
 /**
- * Signature 9-blade Aperture Iris ring that rotates and closes as digits are entered,
- * flashes on failed attempts, and opens wide with a luminous bloom on unlock.
+ * Minimalist darkroom vault emblem featuring a progress orbital ring,
+ * breathing inner halo, and a fluid ripple + checkmark unlock sequence.
  */
 @Composable
 fun ApertureIrisIndicator(
@@ -58,123 +63,197 @@ fun ApertureIrisIndicator(
     val digitProgress = (digitsCount / 6f).coerceIn(0f, 1f)
     val animatedProgress by animateFloatAsState(
         targetValue = digitProgress,
-        animationSpec = if (reducedMotion) snap() else ObscuraMotion.ApertureSpring,
-        label = "apertureIris"
+        animationSpec = if (reducedMotion) snap() else spring(
+            dampingRatio = 0.72f,
+            stiffness = Spring.StiffnessMediumLow
+        ),
+        label = "vaultEntryProgress"
     )
 
-    val unlockBloom by animateFloatAsState(
+    val unlockProgress by animateFloatAsState(
         targetValue = if (state == ApertureState.UNLOCKING) 1f else 0f,
-        animationSpec = if (reducedMotion) snap() else tween(durationMillis = 320, easing = FastOutSlowInEasing),
-        label = "unlockBloom"
+        animationSpec = if (reducedMotion) snap() else tween(durationMillis = 480, easing = FastOutSlowInEasing),
+        label = "vaultUnlockProgress"
     )
 
     val scalePulse by animateFloatAsState(
         targetValue = when (state) {
-            ApertureState.UNLOCKING -> 1.16f
-            ApertureState.ERROR -> 0.94f
+            ApertureState.UNLOCKING -> 1.12f
+            ApertureState.ERROR -> 0.93f
             ApertureState.IDLE -> 1f
         },
         animationSpec = if (reducedMotion) snap() else spring(
             dampingRatio = 0.62f,
             stiffness = Spring.StiffnessMediumLow
         ),
-        label = "irisScale"
+        label = "vaultEmblemScale"
     )
 
-    val strokeColor by animateColorAsState(
+    val infiniteTransition = rememberInfiniteTransition(label = "vaultBreath")
+    val idleBreath by infiniteTransition.animateFloat(
+        initialValue = 0.2f,
+        targetValue = 0.55f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(2400, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "idleGlow"
+    )
+
+    val accentColor by animateColorAsState(
         targetValue = when (state) {
             ApertureState.ERROR -> MaterialTheme.colorScheme.error
             ApertureState.UNLOCKING -> MaterialTheme.colorScheme.primary
             ApertureState.IDLE -> MaterialTheme.colorScheme.primary
         },
         animationSpec = if (reducedMotion) snap() else tween(180),
-        label = "irisStrokeColor"
+        label = "vaultEmblemColor"
     )
     val trackColor = MaterialTheme.colorScheme.outlineVariant
 
     Box(
-        modifier = modifier
-            .size(136.dp)
-            .clip(CircleShape),
+        modifier = modifier.size(144.dp),
         contentAlignment = Alignment.Center
     ) {
-        Canvas(modifier = Modifier.size(124.dp)) {
-            val center = Offset(size.width / 2, size.height / 2)
-            val baseOuter = (size.width / 2 - 6.dp.toPx()) * scalePulse
-            val outerRadius = baseOuter.coerceAtMost(size.width / 2 - 2.dp.toPx())
-            val innerRingR = outerRadius - 9.dp.toPx()
+        Canvas(modifier = Modifier.size(136.dp)) {
+            val minDim = size.minDimension
+            if (minDim <= 8f) return@Canvas
+            val center = Offset(size.width / 2f, size.height / 2f)
+            val maxR = (minDim / 2f).coerceAtLeast(2f)
+            val ringRadius = (maxR - 14.dp.toPx()).coerceAtLeast(4f) * scalePulse.coerceAtMost(1.1f)
 
-            // Closed during entry, then blades retract wide open during UNLOCKING bloom
-            val closedPupil = (innerRingR * 0.56f) * (1f - animatedProgress * 0.68f)
-            val openPupil = innerRingR * 0.92f
-            val pupilRadius = closedPupil + (openPupil - closedPupil) * unlockBloom
-
-            if (unlockBloom > 0.01f) {
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            strokeColor.copy(alpha = 0.42f * unlockBloom),
-                            strokeColor.copy(alpha = 0.14f * unlockBloom),
-                            Color.Transparent
-                        ),
-                        center = center,
-                        radius = outerRadius
+            // Ambient radial darkroom halo
+            val glowAlpha = if (state == ApertureState.UNLOCKING) {
+                0.45f * (1f - unlockProgress * 0.35f)
+            } else {
+                0.10f + idleBreath * 0.12f + animatedProgress * 0.14f
+            }
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        accentColor.copy(alpha = glowAlpha),
+                        accentColor.copy(alpha = glowAlpha * 0.35f),
+                        Color.Transparent
                     ),
-                    radius = outerRadius,
+                    center = center,
+                    radius = maxR
+                ),
+                radius = maxR,
+                center = center
+            )
+
+            // Expanding sonar ripple rings during unlock
+            if (unlockProgress > 0.01f) {
+                val r1 = ringRadius + (maxR - ringRadius + 16.dp.toPx()) * unlockProgress
+                val a1 = ((1f - unlockProgress) * 0.7f).coerceIn(0f, 1f)
+                drawCircle(
+                    color = accentColor.copy(alpha = a1),
+                    radius = r1,
+                    center = center,
+                    style = Stroke(width = 2.5.dp.toPx())
+                )
+                if (unlockProgress > 0.25f) {
+                    val delayed = ((unlockProgress - 0.25f) / 0.75f).coerceIn(0f, 1f)
+                    val r2 = ringRadius * 0.75f + (maxR - ringRadius * 0.5f) * delayed
+                    drawCircle(
+                        color = accentColor.copy(alpha = (1f - delayed) * 0.45f),
+                        radius = r2,
+                        center = center,
+                        style = Stroke(width = 1.5.dp.toPx())
+                    )
+                }
+            }
+
+            // Clean outer orbital track ring (no clock ticks)
+            drawCircle(
+                color = trackColor.copy(alpha = 0.42f),
+                radius = ringRadius,
+                center = center,
+                style = Stroke(width = 2.dp.toPx())
+            )
+
+            // Smooth swept progress arc tightening around orb
+            val sweepDeg = if (state == ApertureState.UNLOCKING) 360f else (360f * animatedProgress)
+            if (sweepDeg > 1f) {
+                drawArc(
+                    color = accentColor,
+                    startAngle = -90f,
+                    sweepAngle = sweepDeg,
+                    useCenter = false,
+                    topLeft = Offset(center.x - ringRadius, center.y - ringRadius),
+                    size = Size(ringRadius * 2f, ringRadius * 2f),
+                    style = Stroke(width = 3.2.dp.toPx(), cap = StrokeCap.Round)
+                )
+            }
+
+            // Inner orbital capsule dots (6 points converging smoothly into ring)
+            if (unlockProgress < 0.4f) {
+                val dotOpacity = (1f - unlockProgress / 0.4f).coerceIn(0f, 1f)
+                val innerOrbR = ringRadius * (0.62f - animatedProgress * 0.14f)
+                drawCircle(
+                    color = accentColor.copy(alpha = (0.28f + animatedProgress * 0.4f) * dotOpacity),
+                    radius = innerOrbR,
+                    center = center,
+                    style = Stroke(width = 1.25.dp.toPx())
+                )
+
+                val nodeCount = 6
+                val spinOffset = animatedProgress * Math.PI * 0.65
+                for (i in 0 until nodeCount) {
+                    val active = i < digitsCount
+                    val angle = -Math.PI / 2 + i * (2.0 * Math.PI / nodeCount) + spinOffset
+                    val nx = center.x + innerOrbR * cos(angle).toFloat()
+                    val ny = center.y + innerOrbR * sin(angle).toFloat()
+                    drawCircle(
+                        color = if (active) accentColor.copy(alpha = dotOpacity) else trackColor.copy(alpha = 0.55f * dotOpacity),
+                        radius = if (active) 3.8.dp.toPx() else 2.2.dp.toPx(),
+                        center = Offset(nx, ny)
+                    )
+                }
+
+                // Minimalist center vault core lock glyph / prism dot
+                val coreR = (6.dp.toPx() + animatedProgress * 3.dp.toPx()) * dotOpacity
+                drawCircle(
+                    color = accentColor.copy(alpha = (0.7f + animatedProgress * 0.3f) * dotOpacity),
+                    radius = coreR,
                     center = center
                 )
             }
 
-            drawCircle(
-                color = if (state == ApertureState.ERROR) strokeColor.copy(alpha = 0.6f) else trackColor,
-                radius = outerRadius,
-                style = Stroke(width = 1.5.dp.toPx())
-            )
+            // Crisp progressive animated checkmark inside ring upon UNLOCKING
+            if (unlockProgress > 0.15f) {
+                val checkT = ((unlockProgress - 0.15f) / 0.7f).coerceIn(0f, 1f)
+                val pStart = Offset(center.x - ringRadius * 0.30f, center.y + ringRadius * 0.03f)
+                val pMid = Offset(center.x - ringRadius * 0.07f, center.y + ringRadius * 0.25f)
+                val pEnd = Offset(center.x + ringRadius * 0.34f, center.y - ringRadius * 0.22f)
 
-            val numTicks = 24
-            val dialSpinRad = animatedProgress * 0.35f + unlockBloom * 0.85f
-            for (i in 0 until numTicks) {
-                val angleRad = Math.toRadians((i * (360f / numTicks)).toDouble()) + dialSpinRad
-                val isMajor = (i % 4 == 0)
-                val tickLen = if (isMajor) 6.dp.toPx() else 3.dp.toPx()
-                val x1 = center.x + outerRadius * cos(angleRad).toFloat()
-                val y1 = center.y + outerRadius * sin(angleRad).toFloat()
-                val x2 = center.x + (outerRadius - tickLen) * cos(angleRad).toFloat()
-                val y2 = center.y + (outerRadius - tickLen) * sin(angleRad).toFloat()
-                drawLine(
-                    color = if (isMajor || unlockBloom > 0.2f) strokeColor else trackColor,
-                    start = Offset(x1, y1),
-                    end = Offset(x2, y2),
-                    strokeWidth = if (isMajor) 1.5.dp.toPx() else 1.dp.toPx()
+                val checkPath = Path().apply {
+                    moveTo(pStart.x, pStart.y)
+                    if (checkT <= 0.45f) {
+                        val seg = checkT / 0.45f
+                        lineTo(
+                            pStart.x + (pMid.x - pStart.x) * seg,
+                            pStart.y + (pMid.y - pStart.y) * seg
+                        )
+                    } else {
+                        lineTo(pMid.x, pMid.y)
+                        val seg = ((checkT - 0.45f) / 0.55f).coerceIn(0f, 1f)
+                        lineTo(
+                            pMid.x + (pEnd.x - pMid.x) * seg,
+                            pMid.y + (pEnd.y - pMid.y) * seg
+                        )
+                    }
+                }
+                drawPath(
+                    path = checkPath,
+                    color = accentColor,
+                    style = Stroke(
+                        width = 3.5.dp.toPx(),
+                        cap = StrokeCap.Round,
+                        join = StrokeJoin.Round
+                    )
                 )
             }
-
-            val bladeCount = 9
-            val rotationOffset = animatedProgress * 0.48f - unlockBloom * 1.15f
-            val bladeAlpha = (1f - unlockBloom * 0.35f).coerceIn(0.45f, 1f)
-            for (i in 0 until bladeCount) {
-                val angleRad = (i * (2 * Math.PI / bladeCount)) + rotationOffset
-                val rx = center.x + innerRingR * cos(angleRad).toFloat()
-                val ry = center.y + innerRingR * sin(angleRad).toFloat()
-
-                val tangentAngleRad = angleRad + 1.35 * (1f - unlockBloom * 0.55f)
-                val tx = center.x + pupilRadius * cos(tangentAngleRad).toFloat()
-                val ty = center.y + pupilRadius * sin(tangentAngleRad).toFloat()
-
-                drawLine(
-                    color = strokeColor.copy(alpha = bladeAlpha),
-                    start = Offset(rx, ry),
-                    end = Offset(tx, ty),
-                    strokeWidth = 2.dp.toPx(),
-                    cap = StrokeCap.Round
-                )
-            }
-
-            drawCircle(
-                color = strokeColor,
-                radius = pupilRadius,
-                style = Stroke(width = (1.5f + unlockBloom).dp.toPx())
-            )
         }
     }
 }

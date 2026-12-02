@@ -758,7 +758,7 @@ private fun EncryptedImagePage(
         withContext(Dispatchers.IO) {
             val payload = repository.getFullMedia(media)
             if (payload != null) {
-                val bmp = BitmapFactory.decodeByteArray(payload.fullImageBytes, 0, payload.fullImageBytes.size)
+                val bmp = com.obscura.gallery.util.ImageOrientationUtil.decodeOrientedBitmap(payload.fullImageBytes)
                 if (bmp != null) {
                     fullBitmap = bmp
                 }

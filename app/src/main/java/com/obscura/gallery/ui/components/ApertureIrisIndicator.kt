@@ -118,21 +118,23 @@ fun ApertureIrisIndicator(
         Canvas(modifier = Modifier.size(136.dp)) {
             val minDim = size.minDimension
             if (minDim <= 8f) return@Canvas
+            val safeProgress = animatedProgress.coerceIn(0f, 1f)
+            val safeUnlock = unlockProgress.coerceIn(0f, 1f)
             val center = Offset(size.width / 2f, size.height / 2f)
             val maxR = (minDim / 2f).coerceAtLeast(2f)
-            val ringRadius = (maxR - 14.dp.toPx()).coerceAtLeast(4f) * scalePulse.coerceAtMost(1.1f)
+            val ringRadius = (maxR - 14.dp.toPx()).coerceAtLeast(4f) * scalePulse.coerceIn(0.8f, 1.15f)
 
             // Ambient radial darkroom halo
             val glowAlpha = if (state == ApertureState.UNLOCKING) {
-                0.45f * (1f - unlockProgress * 0.35f)
+                (0.45f * (1f - safeUnlock * 0.35f)).coerceIn(0f, 1f)
             } else {
-                0.10f + idleBreath * 0.12f + animatedProgress * 0.14f
+                (0.10f + idleBreath * 0.12f + safeProgress * 0.14f).coerceIn(0f, 1f)
             }
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(
                         accentColor.copy(alpha = glowAlpha),
-                        accentColor.copy(alpha = glowAlpha * 0.35f),
+                        accentColor.copy(alpha = (glowAlpha * 0.35f).coerceIn(0f, 1f)),
                         Color.Transparent
                     ),
                     center = center,
@@ -143,20 +145,20 @@ fun ApertureIrisIndicator(
             )
 
             // Expanding sonar ripple rings during unlock
-            if (unlockProgress > 0.01f) {
-                val r1 = ringRadius + (maxR - ringRadius + 16.dp.toPx()) * unlockProgress
-                val a1 = ((1f - unlockProgress) * 0.7f).coerceIn(0f, 1f)
+            if (safeUnlock > 0.01f) {
+                val r1 = (ringRadius + (maxR - ringRadius + 16.dp.toPx()) * safeUnlock).coerceAtLeast(1f)
+                val a1 = ((1f - safeUnlock) * 0.7f).coerceIn(0f, 1f)
                 drawCircle(
                     color = accentColor.copy(alpha = a1),
                     radius = r1,
                     center = center,
                     style = Stroke(width = 2.5.dp.toPx())
                 )
-                if (unlockProgress > 0.25f) {
-                    val delayed = ((unlockProgress - 0.25f) / 0.75f).coerceIn(0f, 1f)
-                    val r2 = ringRadius * 0.75f + (maxR - ringRadius * 0.5f) * delayed
+                if (safeUnlock > 0.25f) {
+                    val delayed = ((safeUnlock - 0.25f) / 0.75f).coerceIn(0f, 1f)
+                    val r2 = (ringRadius * 0.75f + (maxR - ringRadius * 0.5f) * delayed).coerceAtLeast(1f)
                     drawCircle(
-                        color = accentColor.copy(alpha = (1f - delayed) * 0.45f),
+                        color = accentColor.copy(alpha = ((1f - delayed) * 0.45f).coerceIn(0f, 1f)),
                         radius = r2,
                         center = center,
                         style = Stroke(width = 1.5.dp.toPx())
@@ -173,7 +175,7 @@ fun ApertureIrisIndicator(
             )
 
             // Smooth swept progress arc tightening around orb
-            val sweepDeg = if (state == ApertureState.UNLOCKING) 360f else (360f * animatedProgress)
+            val sweepDeg = if (state == ApertureState.UNLOCKING) 360f else (360f * safeProgress)
             if (sweepDeg > 1f) {
                 drawArc(
                     color = accentColor,
@@ -187,42 +189,42 @@ fun ApertureIrisIndicator(
             }
 
             // Inner orbital capsule dots (6 points converging smoothly into ring)
-            if (unlockProgress < 0.4f) {
-                val dotOpacity = (1f - unlockProgress / 0.4f).coerceIn(0f, 1f)
-                val innerOrbR = ringRadius * (0.62f - animatedProgress * 0.14f)
+            if (safeUnlock < 0.4f) {
+                val dotOpacity = (1f - safeUnlock / 0.4f).coerceIn(0f, 1f)
+                val innerOrbR = (ringRadius * (0.62f - safeProgress * 0.14f)).coerceAtLeast(2f)
                 drawCircle(
-                    color = accentColor.copy(alpha = (0.28f + animatedProgress * 0.4f) * dotOpacity),
+                    color = accentColor.copy(alpha = ((0.28f + safeProgress * 0.4f) * dotOpacity).coerceIn(0f, 1f)),
                     radius = innerOrbR,
                     center = center,
                     style = Stroke(width = 1.25.dp.toPx())
                 )
 
                 val nodeCount = 6
-                val spinOffset = animatedProgress * Math.PI * 0.65
+                val spinOffset = safeProgress * Math.PI * 0.65
                 for (i in 0 until nodeCount) {
                     val active = i < digitsCount
                     val angle = -Math.PI / 2 + i * (2.0 * Math.PI / nodeCount) + spinOffset
                     val nx = center.x + innerOrbR * cos(angle).toFloat()
                     val ny = center.y + innerOrbR * sin(angle).toFloat()
                     drawCircle(
-                        color = if (active) accentColor.copy(alpha = dotOpacity) else trackColor.copy(alpha = 0.55f * dotOpacity),
+                        color = if (active) accentColor.copy(alpha = dotOpacity) else trackColor.copy(alpha = (0.55f * dotOpacity).coerceIn(0f, 1f)),
                         radius = if (active) 3.8.dp.toPx() else 2.2.dp.toPx(),
                         center = Offset(nx, ny)
                     )
                 }
 
                 // Minimalist center vault core lock glyph / prism dot
-                val coreR = (6.dp.toPx() + animatedProgress * 3.dp.toPx()) * dotOpacity
+                val coreR = ((6.dp.toPx() + safeProgress * 3.dp.toPx()) * dotOpacity).coerceAtLeast(0.5f)
                 drawCircle(
-                    color = accentColor.copy(alpha = (0.7f + animatedProgress * 0.3f) * dotOpacity),
+                    color = accentColor.copy(alpha = ((0.7f + safeProgress * 0.3f) * dotOpacity).coerceIn(0f, 1f)),
                     radius = coreR,
                     center = center
                 )
             }
 
             // Crisp progressive animated checkmark inside ring upon UNLOCKING
-            if (unlockProgress > 0.15f) {
-                val checkT = ((unlockProgress - 0.15f) / 0.7f).coerceIn(0f, 1f)
+            if (safeUnlock > 0.15f) {
+                val checkT = ((safeUnlock - 0.15f) / 0.7f).coerceIn(0f, 1f)
                 val pStart = Offset(center.x - ringRadius * 0.30f, center.y + ringRadius * 0.03f)
                 val pMid = Offset(center.x - ringRadius * 0.07f, center.y + ringRadius * 0.25f)
                 val pEnd = Offset(center.x + ringRadius * 0.34f, center.y - ringRadius * 0.22f)

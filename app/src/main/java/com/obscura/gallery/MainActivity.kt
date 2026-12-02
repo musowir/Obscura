@@ -44,7 +44,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CameraAlt
@@ -204,6 +206,18 @@ class MainActivity : FragmentActivity() {
                 var currentScreen by remember { mutableStateOf<Screen>(Screen.Gallery) }
                 var hasLegacyInstall by remember {
                     mutableStateOf(LegacyInstallDetector.isLegacyV1Detected(this@MainActivity))
+                }
+                var debugCrashTrace by remember {
+                    mutableStateOf(
+                        if (BuildConfig.DEBUG) {
+                            try {
+                                val f = java.io.File(noBackupFilesDir, "debug_last_crash.txt")
+                                if (f.exists()) f.readText().also { f.delete() } else null
+                            } catch (_: Exception) {
+                                null
+                            }
+                        } else null
+                    )
                 }
 
                 // Trigger OS Move / Delete confirmation dialog after verified encrypted import
@@ -627,6 +641,33 @@ class MainActivity : FragmentActivity() {
                             modifier = Modifier
                                 .fillMaxSize()
                                 .background(TrueDarkBackground)
+                        )
+                    }
+
+                    if (BuildConfig.DEBUG && debugCrashTrace != null) {
+                        AlertDialog(
+                            onDismissRequest = { debugCrashTrace = null },
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            title = { Text("Previous crash trace") },
+                            text = {
+                                androidx.compose.foundation.text.selection.SelectionContainer {
+                                    Text(
+                                        text = debugCrashTrace ?: "",
+                                        fontSize = 11.sp,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(260.dp)
+                                            .background(MaterialTheme.colorScheme.surfaceContainer)
+                                            .verticalScroll(rememberScrollState())
+                                            .padding(8.dp)
+                                    )
+                                }
+                            },
+                            confirmButton = {
+                                TextButton(onClick = { debugCrashTrace = null }) {
+                                    Text("Dismiss")
+                                }
+                            }
                         )
                     }
                 }

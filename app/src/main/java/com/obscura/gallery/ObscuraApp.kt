@@ -31,6 +31,18 @@ class ObscuraApp : Application(), Application.ActivityLifecycleCallbacks {
 
     override fun onCreate() {
         super.onCreate()
+        if (BuildConfig.DEBUG) {
+            val previousHandler = Thread.getDefaultUncaughtExceptionHandler()
+            Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
+                try {
+                    val crashFile = File(noBackupFilesDir, "debug_last_crash.txt")
+                    crashFile.writeText(
+                        "Thread: ${thread.name}\n${throwable.stackTraceToString().take(4000)}"
+                    )
+                } catch (_: Throwable) {}
+                previousHandler?.uncaughtException(thread, throwable)
+            }
+        }
         preferences = VaultPreferences(this)
         repository = VaultRepository(this)
 

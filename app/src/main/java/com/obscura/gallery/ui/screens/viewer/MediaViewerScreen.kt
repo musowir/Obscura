@@ -10,6 +10,7 @@ import android.view.TextureView
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
@@ -190,11 +191,22 @@ fun MediaViewerScreen(
         }
     }
 
-    LaunchedEffect(isSlideshowActive, pagerState.currentPage, itemsList.size) {
-        if (isSlideshowActive && itemsList.size > 1) {
-            delay(3500L)
-            val nextPage = (pagerState.currentPage + 1) % itemsList.size
-            pagerState.animateScrollToPage(nextPage)
+    LaunchedEffect(isSlideshowActive, itemsList.size) {
+        if (!isSlideshowActive || itemsList.size <= 1) return@LaunchedEffect
+        var isFirstStep = true
+        while (isSlideshowActive && itemsList.size > 1) {
+            delay(if (isFirstStep) 1200L else 3200L)
+            isFirstStep = false
+            val curr = pagerState.currentPage
+            val nextPage = (curr + 1) % itemsList.size
+            if (nextPage == 0) {
+                pagerState.scrollToPage(0)
+            } else {
+                pagerState.animateScrollToPage(
+                    page = nextPage,
+                    animationSpec = tween(durationMillis = 550)
+                )
+            }
         }
     }
 
@@ -341,7 +353,11 @@ fun MediaViewerScreen(
 
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             if (itemsList.size > 1 && currentMedia.deletedAt == null) {
-                                IconButton(onClick = { isSlideshowActive = !isSlideshowActive }) {
+                                IconButton(onClick = {
+                                    val nextState = !isSlideshowActive
+                                    isSlideshowActive = nextState
+                                    if (nextState) showHud = false
+                                }) {
                                     Icon(
                                         imageVector = if (isSlideshowActive) Icons.Default.Pause else Icons.Rounded.Slideshow,
                                         contentDescription = if (isSlideshowActive) "Pause slideshow" else "Start slideshow",
@@ -523,6 +539,47 @@ fun MediaViewerScreen(
                                 tint = MaterialTheme.colorScheme.error
                             )
                         }
+                    }
+                }
+            }
+
+            // Discreet theater pill when slideshow is running with HUD hidden
+            AnimatedVisibility(
+                visible = isSlideshowActive && !showHud,
+                enter = fadeIn(),
+                exit = fadeOut(),
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .statusBarsPadding()
+                    .padding(top = 12.dp, end = 16.dp)
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = Color.Black.copy(alpha = 0.65f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)),
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .clickable {
+                            isSlideshowActive = false
+                            showHud = true
+                        }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Pause,
+                            contentDescription = "Pause slideshow",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = "Slideshow ${pagerState.currentPage + 1}/${itemsList.size}",
+                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = TabularFigures),
+                            color = Color.White
+                        )
                     }
                 }
             }

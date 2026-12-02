@@ -4,8 +4,11 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.ImageFormat
 import android.graphics.Matrix
+import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.SurfaceTexture
 import android.hardware.camera2.CameraCaptureSession
@@ -13,20 +16,33 @@ import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraDevice
 import android.hardware.camera2.CameraManager
 import android.hardware.camera2.CaptureRequest
+import android.hardware.camera2.params.MeteringRectangle
 import android.media.ImageReader
 import android.media.MediaRecorder
 import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
+import android.util.Range
 import android.util.Size
 import android.view.Surface
 import android.view.TextureView
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -45,18 +61,28 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Cameraswitch
+import androidx.compose.material.icons.filled.FlashAuto
+import androidx.compose.material.icons.filled.FlashOff
+import androidx.compose.material.icons.filled.FlashOn
+import androidx.compose.material.icons.filled.GridOff
+import androidx.compose.material.icons.filled.GridOn
+import androidx.compose.material.icons.filled.Highlight
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Photo
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -65,7 +91,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -73,24 +104,44 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import com.obscura.gallery.data.model.EncryptedMedia
+import com.obscura.gallery.data.repository.VaultRepository
+import com.obscura.gallery.ui.components.EncryptedThumbnail
 import com.obscura.gallery.ui.designsystem.TabularFigures
 import com.obscura.gallery.ui.designsystem.TrueDarkBackground
 import com.obscura.gallery.util.DebugLogger
 import kotlinx.coroutines.delay
 import java.io.File
+import java.util.Locale
 import java.util.UUID
+import kotlin.math.roundToInt
 
 enum class CameraCaptureMode {
     PHOTO,
     VIDEO
 }
 
+enum class CameraFlashMode(val label: String) {
+    OFF("Off"),
+    AUTO("Auto"),
+    ON("On"),
+    TORCH("Torch")
+}
+
+data class CameraCapabilities(
+    val minZoom: Float = 1f,
+    val maxZoom: Float = 1f,
+    val hasFlash: Boolean = false,
+    val exposureRange: Range<Int> = Range(0, 0),
+    val supportsTapFocus: Boolean = false
+)
+
 /**
  * In-app direct-to-vault private camera conforming to Agent Brief §2 & §8.2:
- * - Photos are captured directly via Camera2 ImageReader into RAM and encrypted immediately
- *   with zero MediaStore or temp storage traces.
- * - Videos are recorded into an app-private temporary file under noBackupFilesDir,
- *   immediately stream-encrypted into the vault, and erased in finally.
+ * - Photos capture directly via Camera2 ImageReader into RAM and encrypt immediately.
+ * - Videos record into app-private temp file under noBackupFilesDir, stream-encrypt, and wipe.
+ * - Supports tap-to-focus/AE metering, pinch & pill zoom, flash/torch cycle, EV exposure slider,
+ *   rule-of-thirds composition grid, and bottom-left instant shot preview.
  */
 @Composable
 fun PrivateCameraScreen(
@@ -98,7 +149,10 @@ fun PrivateCameraScreen(
     onPhotoCaptured: (ByteArray) -> Unit,
     onVideoCaptured: (File) -> Unit,
     onClose: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    latestMedia: EncryptedMedia? = null,
+    repository: VaultRepository? = null,
+    onOpenMedia: (EncryptedMedia) -> Unit = {}
 ) {
     val context = LocalContext.current
     var hasCameraPermission by remember {
@@ -135,6 +189,33 @@ fun PrivateCameraScreen(
     var isRecording by remember { mutableStateOf(false) }
     var recordingSeconds by remember { mutableLongStateOf(0L) }
     var statusText by remember { mutableStateOf<String?>(null) }
+    var shutterFlash by remember { mutableStateOf(false) }
+
+    var flashMode by remember { mutableStateOf(CameraFlashMode.OFF) }
+    var showGridLines by remember { mutableStateOf(false) }
+    var zoomRatio by remember { mutableFloatStateOf(1f) }
+    var exposureComp by remember { mutableIntStateOf(0) }
+    var focusTapPoint by remember { mutableStateOf<Offset?>(null) }
+    var showExposureSlider by remember { mutableStateOf(false) }
+    var capabilities by remember { mutableStateOf(CameraCapabilities()) }
+
+    // Instant in-RAM thumbnail of the photo just snapped during this session
+    var instantPreviewBitmap by remember { mutableStateOf<Bitmap?>(null) }
+
+    LaunchedEffect(shutterFlash) {
+        if (shutterFlash) {
+            delay(95L)
+            shutterFlash = false
+        }
+    }
+
+    LaunchedEffect(focusTapPoint) {
+        if (focusTapPoint != null) {
+            delay(2600L)
+            focusTapPoint = null
+            showExposureSlider = false
+        }
+    }
 
     LaunchedEffect(isRecording) {
         if (isRecording) {
@@ -146,10 +227,22 @@ fun PrivateCameraScreen(
         }
     }
 
-    val cameraController = remember { PrivateCameraController(context, cameraTempDir) }
+    val cameraController = remember {
+        PrivateCameraController(
+            context = context,
+            tempDir = cameraTempDir,
+            onCapabilitiesChanged = { caps ->
+                capabilities = caps
+                zoomRatio = zoomRatio.coerceIn(caps.minZoom, caps.maxZoom)
+                exposureComp = exposureComp.coerceIn(caps.exposureRange.lower, caps.exposureRange.upper)
+            }
+        )
+    }
 
     DisposableEffect(Unit) {
         onDispose {
+            instantPreviewBitmap?.recycle()
+            instantPreviewBitmap = null
             cameraController.release()
         }
     }
@@ -199,52 +292,174 @@ fun PrivateCameraScreen(
                 }
             }
         } else {
-            // Camera2 TextureView Preview
-            AndroidView(
-                factory = { ctx ->
-                    TextureView(ctx).apply {
-                        surfaceTextureListener = object : TextureView.SurfaceTextureListener {
-                            override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) {
-                                cameraController.attachSurface(this@apply, useFrontCamera)
+            // Viewfinder TextureView + Pinch Zoom + Tap-to-Focus
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .pointerInput(capabilities.maxZoom, useFrontCamera) {
+                        detectTapGestures(
+                            onTap = { tap ->
+                                focusTapPoint = tap
+                                showExposureSlider = capabilities.exposureRange.upper > capabilities.exposureRange.lower
+                                val nx = (tap.x / size.width.toFloat()).coerceIn(0f, 1f)
+                                val ny = (tap.y / size.height.toFloat()).coerceIn(0f, 1f)
+                                cameraController.focusAt(nx, ny)
                             }
-
-                            override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) {
-                                cameraController.configureTransform(this@apply, w, h)
-                            }
-
-                            override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
-                                cameraController.closeCamera()
-                                return true
-                            }
-
-                            override fun onSurfaceTextureUpdated(st: SurfaceTexture) {}
+                        )
+                    }
+                    .pointerInput(capabilities.minZoom, capabilities.maxZoom) {
+                        awaitEachGesture {
+                            awaitFirstDown(requireUnconsumed = false)
+                            do {
+                                val event = awaitPointerEvent()
+                                val pressedCount = event.changes.count { it.pressed }
+                                if (pressedCount >= 2 && capabilities.maxZoom > 1.05f) {
+                                    val z = event.calculateZoom()
+                                    if (z != 1f) {
+                                        val nextZoom = (zoomRatio * z).coerceIn(capabilities.minZoom, capabilities.maxZoom)
+                                        zoomRatio = nextZoom
+                                        cameraController.setZoomRatio(nextZoom)
+                                        event.changes.forEach { it.consume() }
+                                    }
+                                }
+                            } while (event.changes.any { it.pressed })
                         }
                     }
-                },
-                update = { textureView ->
-                    if (textureView.isAvailable && !isRecording) {
-                        cameraController.switchLensIfNeeded(textureView, useFrontCamera)
-                    }
-                },
-                modifier = Modifier.fillMaxSize()
-            )
+            ) {
+                AndroidView(
+                    factory = { ctx ->
+                        TextureView(ctx).apply {
+                            surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+                                override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) {
+                                    cameraController.attachSurface(this@apply, useFrontCamera)
+                                }
 
-            // Top HUD bar
+                                override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) {
+                                    cameraController.configureTransform(this@apply, w, h)
+                                }
+
+                                override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
+                                    cameraController.closeCamera()
+                                    return true
+                                }
+
+                                override fun onSurfaceTextureUpdated(st: SurfaceTexture) {}
+                            }
+                        }
+                    },
+                    update = { textureView ->
+                        if (textureView.isAvailable && !isRecording) {
+                            cameraController.switchLensIfNeeded(textureView, useFrontCamera)
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize()
+                )
+
+                // Rule of thirds 3x3 grid overlay
+                if (showGridLines) {
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val lineColor = Color.White.copy(alpha = 0.28f)
+                        val stroke = 1.dp.toPx()
+                        for (i in 1..2) {
+                            val gx = size.width * i / 3f
+                            val gy = size.height * i / 3f
+                            drawLine(lineColor, Offset(gx, 0f), Offset(gx, size.height), strokeWidth = stroke)
+                            drawLine(lineColor, Offset(0f, gy), Offset(size.width, gy), strokeWidth = stroke)
+                        }
+                    }
+                }
+
+                // Focus Reticle at tap coordinate
+                val tap = focusTapPoint
+                if (tap != null) {
+                    val reticleRadius by animateFloatAsState(
+                        targetValue = 30f,
+                        animationSpec = tween(180),
+                        label = "focusReticle"
+                    )
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        drawCircle(
+                            color = Color(0xFFFFD54F),
+                            radius = reticleRadius.dp.toPx(),
+                            center = tap,
+                            style = Stroke(width = 2.dp.toPx())
+                        )
+                        drawCircle(
+                            color = Color(0xFFFFD54F).copy(alpha = 0.35f),
+                            radius = 4.dp.toPx(),
+                            center = tap
+                        )
+                    }
+                }
+
+                // Brief shutter blackout flash on capture
+                if (shutterFlash) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color.Black.copy(alpha = 0.65f))
+                    )
+                }
+            }
+
+            // Exposure EV Compensation Strip when focus is active
+            AnimatedVisibility(
+                visible = showExposureSlider && capabilities.exposureRange.upper > capabilities.exposureRange.lower,
+                enter = fadeIn(),
+                exit = fadeOut(),
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .padding(end = 16.dp)
+            ) {
+                Surface(
+                    color = Color.Black.copy(alpha = 0.55f),
+                    shape = RoundedCornerShape(16.dp),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f))
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 12.dp)
+                    ) {
+                        Text(
+                            text = "EV ${if (exposureComp > 0) "+$exposureComp" else "$exposureComp"}",
+                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = TabularFigures),
+                            color = Color(0xFFFFD54F)
+                        )
+                        Slider(
+                            value = exposureComp.toFloat(),
+                            onValueChange = { next ->
+                                val rounded = next.roundToInt().coerceIn(
+                                    capabilities.exposureRange.lower,
+                                    capabilities.exposureRange.upper
+                                )
+                                exposureComp = rounded
+                                cameraController.setExposureCompensation(rounded)
+                            },
+                            valueRange = capabilities.exposureRange.lower.toFloat()..capabilities.exposureRange.upper.toFloat(),
+                            colors = SliderDefaults.colors(
+                                thumbColor = Color(0xFFFFD54F),
+                                activeTrackColor = Color(0xFFFFD54F)
+                            ),
+                            modifier = Modifier.width(120.dp)
+                        )
+                    }
+                }
+            }
+
+            // Top HUD bar (Close, Direct-to-vault status / timer, Flash, Grid, Switch Lens)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .statusBarsPadding()
-                    .padding(horizontal = 16.dp, vertical = 12.dp)
+                    .padding(horizontal = 14.dp, vertical = 12.dp)
                     .align(Alignment.TopCenter),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 IconButton(
-                    onClick = {
-                        if (!isRecording) onClose()
-                    },
+                    onClick = { if (!isRecording) onClose() },
                     modifier = Modifier
-                        .size(48.dp)
+                        .size(44.dp)
                         .clip(CircleShape)
                         .background(Color.Black.copy(alpha = 0.45f))
                 ) {
@@ -255,14 +470,14 @@ fun PrivateCameraScreen(
                     )
                 }
 
-                // Direct-to-vault status badge or recording timer
+                // Direct-to-vault badge or recording timer
                 Surface(
                     color = if (isRecording) Color(0xCCBA1A1A) else Color.Black.copy(alpha = 0.55f),
                     shape = RoundedCornerShape(20.dp),
                     border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f))
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         if (isRecording) {
@@ -297,34 +512,111 @@ fun PrivateCameraScreen(
                     }
                 }
 
-                IconButton(
-                    onClick = {
-                        if (!isRecording && !isCapturing) {
-                            useFrontCamera = !useFrontCamera
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (capabilities.hasFlash) {
+                        IconButton(
+                            onClick = {
+                                val next = when (flashMode) {
+                                    CameraFlashMode.OFF -> CameraFlashMode.AUTO
+                                    CameraFlashMode.AUTO -> CameraFlashMode.ON
+                                    CameraFlashMode.ON -> CameraFlashMode.TORCH
+                                    CameraFlashMode.TORCH -> CameraFlashMode.OFF
+                                }
+                                flashMode = next
+                                cameraController.setFlashMode(next)
+                            },
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .background(Color.Black.copy(alpha = 0.45f))
+                        ) {
+                            Icon(
+                                imageVector = when (flashMode) {
+                                    CameraFlashMode.OFF -> Icons.Default.FlashOff
+                                    CameraFlashMode.AUTO -> Icons.Default.FlashAuto
+                                    CameraFlashMode.ON -> Icons.Default.FlashOn
+                                    CameraFlashMode.TORCH -> Icons.Default.Highlight
+                                },
+                                contentDescription = "Flash ${flashMode.label}",
+                                tint = if (flashMode == CameraFlashMode.OFF) Color.White else Color(0xFFFFD54F),
+                                modifier = Modifier.size(20.dp)
+                            )
                         }
-                    },
-                    modifier = Modifier
-                        .size(48.dp)
-                        .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.45f))
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Cameraswitch,
-                        contentDescription = "Switch camera",
-                        tint = Color.White
-                    )
+                    }
+
+                    IconButton(
+                        onClick = { showGridLines = !showGridLines },
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.45f))
+                    ) {
+                        Icon(
+                            imageVector = if (showGridLines) Icons.Default.GridOn else Icons.Default.GridOff,
+                            contentDescription = "Toggle grid lines",
+                            tint = if (showGridLines) MaterialTheme.colorScheme.primary else Color.White,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                 }
             }
 
-            // Bottom Controls HUD
+            // Bottom Controls HUD: Zoom Pills, Photo/Video Mode Switcher, Thumbnail + Shutter + Switch Lens
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .navigationBarsPadding()
-                    .padding(bottom = 28.dp)
+                    .padding(bottom = 26.dp, start = 24.dp, end = 24.dp)
                     .align(Alignment.BottomCenter),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
+                // Quick Zoom Ratio Pills (when device supports digital/optical zoom > 1x)
+                if (capabilities.maxZoom > 1.2f) {
+                    val quickStops = buildList {
+                        add(1.0f)
+                        if (capabilities.maxZoom >= 2.0f) add(2.0f)
+                        if (capabilities.maxZoom >= 3.0f) add(3.0f)
+                        if (capabilities.maxZoom >= 5.0f) add(5.0f)
+                    }
+                    Surface(
+                        color = Color.Black.copy(alpha = 0.48f),
+                        shape = RoundedCornerShape(20.dp),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f))
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            quickStops.forEach { stop ->
+                                val isNearStop = kotlin.math.abs(zoomRatio - stop) < 0.25f
+                                val label = if (isNearStop) {
+                                    String.format(Locale.US, "%.1fx", zoomRatio)
+                                } else {
+                                    "${stop.toInt()}x"
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(if (isNearStop) Color.White.copy(alpha = 0.22f) else Color.Transparent)
+                                        .clickable {
+                                            zoomRatio = stop.coerceIn(capabilities.minZoom, capabilities.maxZoom)
+                                            cameraController.setZoomRatio(zoomRatio)
+                                        }
+                                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                                ) {
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = TabularFigures),
+                                        color = if (isNearStop) Color(0xFFFFD54F) else Color.White
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(12.dp))
+                }
+
                 // Mode switcher (Photo / Video)
                 Surface(
                     color = Color.Black.copy(alpha = 0.55f),
@@ -332,7 +624,7 @@ fun PrivateCameraScreen(
                     border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f))
                 ) {
                     Row(modifier = Modifier.padding(4.dp)) {
-                        CameraCaptureMode.values().forEach { mode ->
+                        CameraCaptureMode.entries.forEach { mode ->
                             val selected = captureMode == mode
                             Surface(
                                 color = if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
@@ -354,80 +646,157 @@ fun PrivateCameraScreen(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(24.dp))
+                Spacer(modifier = Modifier.height(22.dp))
 
-                // Shutter Button
-                Box(
-                    modifier = Modifier
-                        .size(76.dp)
-                        .clip(CircleShape)
-                        .border(3.dp, Color.White, CircleShape)
-                        .clickable(enabled = !isCapturing) {
-                            if (captureMode == CameraCaptureMode.PHOTO) {
-                                isCapturing = true
-                                statusText = "Encrypting..."
-                                cameraController.capturePhoto { jpegBytes ->
-                                    if (jpegBytes != null) {
-                                        onPhotoCaptured(jpegBytes)
-                                        statusText = "Saved to vault"
-                                    } else {
-                                        statusText = "Capture failed"
-                                    }
-                                    isCapturing = false
-                                }
-                            } else {
-                                if (!isRecording) {
-                                    isRecording = true
-                                    cameraController.startVideoRecording(withAudio = hasAudioPermission) { started ->
-                                        if (!started) {
-                                            isRecording = false
-                                            statusText = "Could not start recording"
-                                        }
-                                    }
-                                } else {
+                // Bottom Bar: [Bottom-Left Live Shot Preview]  [Center Shutter]  [Bottom-Right Flip Lens]
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    // Bottom-Left Captured Thumbnail Preview
+                    Box(
+                        modifier = Modifier
+                            .size(54.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(Color.Black.copy(alpha = 0.5f))
+                            .border(1.5.dp, Color.White.copy(alpha = 0.55f), RoundedCornerShape(14.dp))
+                            .clickable(enabled = !isRecording && latestMedia != null) {
+                                latestMedia?.let { onOpenMedia(it) }
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        val ramBmp = instantPreviewBitmap
+                        when {
+                            ramBmp != null -> {
+                                Image(
+                                    bitmap = ramBmp.asImageBitmap(),
+                                    contentDescription = "Inspect last captured shot",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            }
+                            latestMedia != null && repository != null -> {
+                                EncryptedThumbnail(
+                                    media = latestMedia,
+                                    repository = repository,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            }
+                            else -> {
+                                Icon(
+                                    imageVector = Icons.Default.Photo,
+                                    contentDescription = "No recent vault media",
+                                    tint = Color.White.copy(alpha = 0.5f),
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    // Shutter Button
+                    Box(
+                        modifier = Modifier
+                            .size(76.dp)
+                            .clip(CircleShape)
+                            .border(3.dp, Color.White, CircleShape)
+                            .clickable(enabled = !isCapturing) {
+                                if (captureMode == CameraCaptureMode.PHOTO) {
                                     isCapturing = true
-                                    statusText = "Encrypting video..."
-                                    isRecording = false
-                                    cameraController.stopVideoRecording { file ->
-                                        if (file != null) {
-                                            onVideoCaptured(file)
-                                            statusText = "Video saved to vault"
+                                    shutterFlash = true
+                                    statusText = "Encrypting..."
+                                    cameraController.capturePhoto { jpegBytes, orientDeg ->
+                                        if (jpegBytes != null) {
+                                            val thumbBmp = decodePreviewThumbnail(jpegBytes, orientDeg)
+                                            if (thumbBmp != null) {
+                                                instantPreviewBitmap?.recycle()
+                                                instantPreviewBitmap = thumbBmp
+                                            }
+                                            onPhotoCaptured(jpegBytes)
+                                            statusText = "Saved to vault"
                                         } else {
-                                            statusText = "Video save failed"
+                                            statusText = "Capture failed"
                                         }
                                         isCapturing = false
                                     }
+                                } else {
+                                    if (!isRecording) {
+                                        isRecording = true
+                                        cameraController.startVideoRecording(withAudio = hasAudioPermission) { started ->
+                                            if (!started) {
+                                                isRecording = false
+                                                statusText = "Could not start recording"
+                                            }
+                                        }
+                                    } else {
+                                        isCapturing = true
+                                        statusText = "Encrypting video..."
+                                        isRecording = false
+                                        cameraController.stopVideoRecording { file ->
+                                            if (file != null) {
+                                                instantPreviewBitmap?.recycle()
+                                                instantPreviewBitmap = null
+                                                onVideoCaptured(file)
+                                                statusText = "Video saved to vault"
+                                            } else {
+                                                statusText = "Video save failed"
+                                            }
+                                            isCapturing = false
+                                        }
+                                    }
                                 }
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (isCapturing) {
+                            CircularProgressIndicator(
+                                color = MaterialTheme.colorScheme.primary,
+                                strokeWidth = 2.5.dp,
+                                modifier = Modifier.size(34.dp)
+                            )
+                        } else if (captureMode == CameraCaptureMode.PHOTO) {
+                            Box(
+                                modifier = Modifier
+                                    .size(60.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.White)
+                            )
+                        } else if (isRecording) {
+                            Box(
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(Color(0xFFDF3B3B))
+                            )
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .size(58.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0xFFDF3B3B))
+                            )
+                        }
+                    }
+
+                    // Bottom-Right Lens Flip Button
+                    IconButton(
+                        onClick = {
+                            if (!isRecording && !isCapturing) {
+                                useFrontCamera = !useFrontCamera
+                                zoomRatio = 1f
+                                exposureComp = 0
                             }
                         },
-                    contentAlignment = Alignment.Center
-                ) {
-                    if (isCapturing) {
-                        CircularProgressIndicator(
-                            color = MaterialTheme.colorScheme.primary,
-                            strokeWidth = 2.5.dp,
-                            modifier = Modifier.size(34.dp)
-                        )
-                    } else if (captureMode == CameraCaptureMode.PHOTO) {
-                        Box(
-                            modifier = Modifier
-                                .size(60.dp)
-                                .clip(CircleShape)
-                                .background(Color.White)
-                        )
-                    } else if (isRecording) {
-                        Box(
-                            modifier = Modifier
-                                .size(28.dp)
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(Color(0xFFDF3B3B))
-                        )
-                    } else {
-                        Box(
-                            modifier = Modifier
-                                .size(58.dp)
-                                .clip(CircleShape)
-                                .background(Color(0xFFDF3B3B))
+                        modifier = Modifier
+                            .size(54.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.5f))
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Cameraswitch,
+                            contentDescription = "Switch camera",
+                            tint = Color.White,
+                            modifier = Modifier.size(24.dp)
                         )
                     }
                 }
@@ -436,9 +805,39 @@ fun PrivateCameraScreen(
     }
 }
 
+private fun decodePreviewThumbnail(jpegBytes: ByteArray, rotationDegrees: Int): Bitmap? {
+    return try {
+        val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(jpegBytes, 0, jpegBytes.size, opts)
+        var sample = 1
+        while (opts.outWidth / (sample * 2) >= 240 && opts.outHeight / (sample * 2) >= 240) {
+            sample *= 2
+        }
+        val decoded = BitmapFactory.decodeByteArray(
+            jpegBytes,
+            0,
+            jpegBytes.size,
+            BitmapFactory.Options().apply { inSampleSize = sample }
+        ) ?: return null
+
+        val normRot = ((rotationDegrees % 360) + 360) % 360
+        if (normRot == 0) {
+            decoded
+        } else {
+            val mat = Matrix().apply { postRotate(normRot.toFloat()) }
+            val rotated = Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height, mat, true)
+            if (rotated !== decoded) decoded.recycle()
+            rotated
+        }
+    } catch (_: Throwable) {
+        null
+    }
+}
+
 private class PrivateCameraController(
     private val context: Context,
-    private val tempDir: File
+    private val tempDir: File,
+    private val onCapabilitiesChanged: (CameraCapabilities) -> Unit
 ) {
     private val cameraManager = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
     private var handlerThread: HandlerThread? = null
@@ -453,8 +852,16 @@ private class PrivateCameraController(
     private var attachedTextureView: TextureView? = null
     private var currentLensFront: Boolean? = null
     private var activeCameraId: String? = null
+    private var activeCharacteristics: CameraCharacteristics? = null
     private var previewSize: Size = Size(1280, 720)
     private var sensorOrientation: Int = 90
+    private var activePreviewSurface: Surface? = null
+
+    private var currentZoomRatio: Float = 1f
+    private var currentFlashMode: CameraFlashMode = CameraFlashMode.OFF
+    private var currentExposureComp: Int = 0
+    private var currentCapabilities: CameraCapabilities = CameraCapabilities()
+    private var activeArraySize: Rect? = null
 
     private fun ensureBgThread() {
         if (handlerThread == null) {
@@ -474,6 +881,8 @@ private class PrivateCameraController(
     fun switchLensIfNeeded(textureView: TextureView, front: Boolean) {
         if (currentLensFront != front) {
             currentLensFront = front
+            currentZoomRatio = 1f
+            currentExposureComp = 0
             closeCamera()
             openCamera(textureView, front)
         }
@@ -489,7 +898,32 @@ private class PrivateCameraController(
 
         activeCameraId = camId
         val chars = cameraManager.getCameraCharacteristics(camId)
+        activeCharacteristics = chars
         sensorOrientation = chars.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 90
+        activeArraySize = chars.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE)
+
+        val minZ: Float
+        val maxZ: Float
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val zRange = chars.get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE)
+            minZ = zRange?.lower ?: 1f
+            maxZ = zRange?.upper ?: (chars.get(CameraCharacteristics.SCALER_AVAILABLE_MAX_DIGITAL_ZOOM) ?: 1f)
+        } else {
+            minZ = 1f
+            maxZ = chars.get(CameraCharacteristics.SCALER_AVAILABLE_MAX_DIGITAL_ZOOM) ?: 1f
+        }
+        val hasFlash = chars.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+        val evRange = chars.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_RANGE) ?: Range(0, 0)
+        val afRegions = chars.get(CameraCharacteristics.CONTROL_MAX_REGIONS_AF) ?: 0
+        currentCapabilities = CameraCapabilities(
+            minZoom = minZ,
+            maxZoom = maxZ.coerceAtLeast(minZ),
+            hasFlash = hasFlash,
+            exposureRange = evRange,
+            supportsTapFocus = afRegions > 0 && activeArraySize != null
+        )
+        onCapabilitiesChanged(currentCapabilities)
+
         val map = chars.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
         val previewChoices = map?.getOutputSizes(SurfaceTexture::class.java)
         previewSize = previewChoices?.firstOrNull { it.width <= 1920 && it.height <= 1080 } ?: Size(1280, 720)
@@ -521,6 +955,123 @@ private class PrivateCameraController(
         }
     }
 
+    private fun applyCameraControls(builder: CaptureRequest.Builder) {
+        builder.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
+        builder.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, currentExposureComp)
+
+        if (currentCapabilities.hasFlash) {
+            when (currentFlashMode) {
+                CameraFlashMode.OFF -> {
+                    builder.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON)
+                    builder.set(CaptureRequest.FLASH_MODE, CaptureRequest.FLASH_MODE_OFF)
+                }
+                CameraFlashMode.AUTO -> {
+                    builder.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON_AUTO_FLASH)
+                    builder.set(CaptureRequest.FLASH_MODE, CaptureRequest.FLASH_MODE_OFF)
+                }
+                CameraFlashMode.ON -> {
+                    builder.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON_ALWAYS_FLASH)
+                    builder.set(CaptureRequest.FLASH_MODE, CaptureRequest.FLASH_MODE_OFF)
+                }
+                CameraFlashMode.TORCH -> {
+                    builder.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON)
+                    builder.set(CaptureRequest.FLASH_MODE, CaptureRequest.FLASH_MODE_TORCH)
+                }
+            }
+        } else {
+            builder.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON)
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            builder.set(
+                CaptureRequest.CONTROL_ZOOM_RATIO,
+                currentZoomRatio.coerceIn(currentCapabilities.minZoom, currentCapabilities.maxZoom)
+            )
+        } else if (currentZoomRatio > 1.01f) {
+            val rect = activeArraySize
+            if (rect != null) {
+                val cropW = (rect.width() / currentZoomRatio).toInt().coerceAtLeast(1)
+                val cropH = (rect.height() / currentZoomRatio).toInt().coerceAtLeast(1)
+                val dx = (rect.width() - cropW) / 2
+                val dy = (rect.height() - cropH) / 2
+                builder.set(
+                    CaptureRequest.SCALER_CROP_REGION,
+                    Rect(dx, dy, dx + cropW, dy + cropH)
+                )
+            }
+        }
+    }
+
+    private fun refreshRepeatingPreview() {
+        val camera = cameraDevice ?: return
+        val session = captureSession ?: return
+        val surface = activePreviewSurface ?: return
+        try {
+            val req = camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
+                addTarget(surface)
+                applyCameraControls(this)
+            }.build()
+            session.setRepeatingRequest(req, null, bgHandler)
+        } catch (_: Exception) {}
+    }
+
+    fun setZoomRatio(ratio: Float) {
+        currentZoomRatio = ratio.coerceIn(currentCapabilities.minZoom, currentCapabilities.maxZoom)
+        refreshRepeatingPreview()
+    }
+
+    fun setFlashMode(mode: CameraFlashMode) {
+        currentFlashMode = mode
+        refreshRepeatingPreview()
+    }
+
+    fun setExposureCompensation(ev: Int) {
+        currentExposureComp = ev.coerceIn(currentCapabilities.exposureRange.lower, currentCapabilities.exposureRange.upper)
+        refreshRepeatingPreview()
+    }
+
+    fun focusAt(normX: Float, normY: Float) {
+        val camera = cameraDevice ?: return
+        val session = captureSession ?: return
+        val surface = activePreviewSurface ?: return
+        val sensorRect = activeArraySize ?: return
+        if (!currentCapabilities.supportsTapFocus) return
+
+        // Transform normalized UI coordinate to sensor coordinates (portrait 90° default orientation)
+        val sx = if (sensorOrientation == 90 || sensorOrientation == 270) {
+            if (currentLensFront == true) (1f - normY) else normY
+        } else normX
+        val sy = if (sensorOrientation == 90 || sensorOrientation == 270) {
+            (1f - normX)
+        } else normY
+
+        val cx = (sx.coerceIn(0.05f, 0.95f) * sensorRect.width()).toInt()
+        val cy = (sy.coerceIn(0.05f, 0.95f) * sensorRect.height()).toInt()
+        val halfBox = (minOf(sensorRect.width(), sensorRect.height()) * 0.08f).toInt().coerceAtLeast(40)
+        val meterRect = MeteringRectangle(
+            (cx - halfBox).coerceAtLeast(0),
+            (cy - halfBox).coerceAtLeast(0),
+            (halfBox * 2).coerceAtMost(sensorRect.width() - (cx - halfBox).coerceAtLeast(0)),
+            (halfBox * 2).coerceAtMost(sensorRect.height() - (cy - halfBox).coerceAtLeast(0)),
+            MeteringRectangle.METERING_WEIGHT_MAX
+        )
+
+        try {
+            val triggerBuilder = camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
+                addTarget(surface)
+                applyCameraControls(this)
+                set(CaptureRequest.CONTROL_AF_REGIONS, arrayOf(meterRect))
+                set(CaptureRequest.CONTROL_AE_REGIONS, arrayOf(meterRect))
+                set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_AUTO)
+                set(CaptureRequest.CONTROL_AF_TRIGGER, CaptureRequest.CONTROL_AF_TRIGGER_START)
+            }
+            session.capture(triggerBuilder.build(), null, bgHandler)
+            refreshRepeatingPreview()
+        } catch (e: Exception) {
+            DebugLogger.w("PrivateCamera", "Tap-to-focus failed: ${e.message}")
+        }
+    }
+
     private fun startPreviewSession(textureView: TextureView) {
         val camera = cameraDevice ?: return
         val st = textureView.surfaceTexture ?: return
@@ -528,6 +1079,7 @@ private class PrivateCameraController(
         configureTransform(textureView, textureView.width, textureView.height)
 
         val previewSurface = Surface(st)
+        activePreviewSurface = previewSurface
         val readerSurface = imageReader?.surface ?: return
 
         try {
@@ -537,12 +1089,7 @@ private class PrivateCameraController(
                 object : CameraCaptureSession.StateCallback() {
                     override fun onConfigured(session: CameraCaptureSession) {
                         captureSession = session
-                        val req = camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
-                            addTarget(previewSurface)
-                            set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
-                            set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON)
-                        }.build()
-                        session.setRepeatingRequest(req, null, bgHandler)
+                        refreshRepeatingPreview()
                     }
 
                     override fun onConfigureFailed(session: CameraCaptureSession) {}
@@ -571,12 +1118,12 @@ private class PrivateCameraController(
         textureView.post { textureView.setTransform(matrix) }
     }
 
-    fun capturePhoto(onResult: (ByteArray?) -> Unit) {
+    fun capturePhoto(onResult: (ByteArray?, Int) -> Unit) {
         val camera = cameraDevice
         val session = captureSession
         val reader = imageReader
         if (camera == null || session == null || reader == null) {
-            onResult(null)
+            onResult(null, sensorOrientation)
             return
         }
 
@@ -589,23 +1136,22 @@ private class PrivateCameraController(
                 } finally {
                     img.close()
                 }
-                onResult(bytes)
+                onResult(bytes, sensorOrientation)
             } else {
-                onResult(null)
+                onResult(null, sensorOrientation)
             }
         }, bgHandler)
 
         try {
             val captureBuilder = camera.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE).apply {
                 addTarget(reader.surface)
-                set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
-                set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON)
+                applyCameraControls(this)
                 set(CaptureRequest.JPEG_ORIENTATION, sensorOrientation)
             }
             session.capture(captureBuilder.build(), null, bgHandler)
         } catch (e: Exception) {
             DebugLogger.e("PrivateCamera", "Photo capture failed", e)
-            onResult(null)
+            onResult(null, sensorOrientation)
         }
     }
 
@@ -651,6 +1197,7 @@ private class PrivateCameraController(
 
             st.setDefaultBufferSize(previewSize.width, previewSize.height)
             val previewSurface = Surface(st)
+            activePreviewSurface = previewSurface
             val recorderSurface = recorder.surface
 
             @Suppress("DEPRECATION")
@@ -663,6 +1210,7 @@ private class PrivateCameraController(
                             addTarget(previewSurface)
                             addTarget(recorderSurface)
                             set(CaptureRequest.CONTROL_MODE, CaptureRequest.CONTROL_MODE_AUTO)
+                            applyCameraControls(this)
                         }.build()
                         session.setRepeatingRequest(req, null, bgHandler)
                         recorder.start()
@@ -701,6 +1249,7 @@ private class PrivateCameraController(
     }
 
     fun closeCamera() {
+        activePreviewSurface = null
         try {
             mediaRecorder?.release()
         } catch (_: Exception) {}

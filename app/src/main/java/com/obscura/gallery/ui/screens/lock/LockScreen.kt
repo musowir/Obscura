@@ -53,6 +53,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -72,6 +73,7 @@ import com.obscura.gallery.data.model.VaultSession
 import com.obscura.gallery.data.repository.VaultPreferences
 import com.obscura.gallery.data.repository.VaultRepository
 import com.obscura.gallery.ui.components.ApertureIrisIndicator
+import com.obscura.gallery.ui.components.ApertureState
 import com.obscura.gallery.ui.designsystem.ControlShape
 import com.obscura.gallery.ui.screens.security.BackupRestoreScreen
 import com.obscura.gallery.ui.theme.rememberObscuraHaptics
@@ -134,6 +136,7 @@ fun LockScreen(
     var hasError by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var isProcessing by remember { mutableStateOf(false) }
+    var isUnlocking by remember { mutableStateOf(false) }
     var isVaultKeyLost by remember { mutableStateOf(false) }
     var showRestoreBackup by remember { mutableStateOf(false) }
 
@@ -234,6 +237,8 @@ fun LockScreen(
                             val vmkCopyForBio = unlockRes.vmk.clone()
                             isVaultInitialized = true
                             haptics.onVaultUnlockSuccess()
+                            isUnlocking = true
+                            if (!reducedMotion) delay(340L)
                             VaultSession.unlock(unlockRes.vmk, isDecoy = false)
                             repository.loadCatalog(isDecoy = false)
 
@@ -272,6 +277,8 @@ fun LockScreen(
                     is VaultContainerManager.UnlockResult.Success -> {
                         attemptLimiter.recordSuccessfulUnlock()
                         haptics.onVaultUnlockSuccess()
+                        isUnlocking = true
+                        if (!reducedMotion) delay(340L)
                         VaultSession.unlock(result.vmk, isDecoy = !result.isPrimary)
                         repository.loadCatalog(isDecoy = !result.isPrimary)
                         onUnlocked()
@@ -314,10 +321,31 @@ fun LockScreen(
         return
     }
 
+    val unlockScale by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = if (isUnlocking) 1.06f else 1f,
+        animationSpec = if (reducedMotion) snap() else tween(320),
+        label = "lockExitScale"
+    )
+    val unlockAlpha by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = if (isUnlocking) 0f else 1f,
+        animationSpec = if (reducedMotion) snap() else tween(320),
+        label = "lockExitAlpha"
+    )
+    val apertureState = when {
+        isUnlocking -> ApertureState.UNLOCKING
+        hasError -> ApertureState.ERROR
+        else -> ApertureState.IDLE
+    }
+
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background),
+            .background(MaterialTheme.colorScheme.background)
+            .graphicsLayer {
+                scaleX = unlockScale
+                scaleY = unlockScale
+                alpha = unlockAlpha
+            },
         contentAlignment = Alignment.Center
     ) {
         if (lockoutRemainingSeconds > 0) {
@@ -339,7 +367,7 @@ fun LockScreen(
                 verticalArrangement = Arrangement.Center,
                 modifier = Modifier.padding(horizontal = 24.dp)
             ) {
-                ApertureIrisIndicator(digitsCount = 0)
+                ApertureIrisIndicator(digitsCount = 0, state = apertureState)
 
                 Spacer(modifier = Modifier.height(28.dp))
 
@@ -407,7 +435,10 @@ fun LockScreen(
                 modifier = Modifier.padding(horizontal = 24.dp, vertical = 16.dp)
             ) {
                 // Signature Aperture Iris Hero Indicator
-                ApertureIrisIndicator(digitsCount = enteredPin.length)
+                ApertureIrisIndicator(
+                    digitsCount = enteredPin.length,
+                    state = apertureState
+                )
 
                 Spacer(modifier = Modifier.height(20.dp))
 
@@ -705,10 +736,10 @@ private fun KeypadGrid(
     onBiometric: (() -> Unit)? = null
 ) {
     val dialKeys = listOf(
-        listOf(DialKey('1', ""), DialKey('2', "ABC"), DialKey('3', "DEF")),
-        listOf(DialKey('4', "GHI"), DialKey('5', "JKL"), DialKey('6', "MNO")),
-        listOf(DialKey('7', "PQRS"), DialKey('8', "TUV"), DialKey('9', "WXYZ")),
-        listOf(DialKey('B', ""), DialKey('0', "+"), DialKey('<', ""))
+        listOf('1', '2', '3'),
+        listOf('4', '5', '6'),
+        listOf('7', '8', '9'),
+        listOf('B', '0', '<')
     )
 
     Column(
@@ -721,8 +752,8 @@ private fun KeypadGrid(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                for (key in row) {
-                    when (key.digit) {
+                for (digit in row) {
+                    when (digit) {
                         'B' -> {
                             if (onBiometric != null) {
                                 KeypadIconButton(
@@ -745,9 +776,8 @@ private fun KeypadGrid(
                         }
                         else -> {
                             KeypadDigitButton(
-                                digit = key.digit,
-                                letters = key.letters,
-                                onClick = { onDigit(key.digit) }
+                                digit = digit,
+                                onClick = { onDigit(digit) }
                             )
                         }
                     }
@@ -757,25 +787,31 @@ private fun KeypadGrid(
     }
 }
 
-private data class DialKey(val digit: Char, val letters: String)
-
 @Composable
 private fun KeypadDigitButton(
     digit: Char,
-    letters: String,
     onClick: () -> Unit
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
 
     val bgColor by animateColorAsState(
-        targetValue = if (isPressed) MaterialTheme.colorScheme.surfaceContainerHighest else MaterialTheme.colorScheme.surfaceContainerHigh,
+        targetValue = if (isPressed) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
         label = "btnBg"
+    )
+    val pressScale by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = if (isPressed) 0.92f else 1f,
+        animationSpec = spring(stiffness = 600f, dampingRatio = 0.7f),
+        label = "btnScale"
     )
 
     Surface(
         modifier = Modifier
             .size(72.dp)
+            .graphicsLayer {
+                scaleX = pressScale
+                scaleY = pressScale
+            }
             .clip(CircleShape)
             .clickable(
                 interactionSource = interactionSource,
@@ -785,9 +821,8 @@ private fun KeypadDigitButton(
         shape = CircleShape,
         color = bgColor
     ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
+        Box(
+            contentAlignment = Alignment.Center,
             modifier = Modifier.fillMaxSize()
         ) {
             Text(
@@ -795,19 +830,9 @@ private fun KeypadDigitButton(
                 style = MaterialTheme.typography.titleLarge.copy(
                     fontSize = 26.sp,
                     fontWeight = FontWeight.Medium,
-                    color = MaterialTheme.colorScheme.onSurface
+                    color = if (isPressed) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
                 )
             )
-            if (letters.isNotEmpty()) {
-                Text(
-                    text = letters,
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontSize = 9.sp,
-                        fontWeight = FontWeight.Normal,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                )
-            }
         }
     }
 }

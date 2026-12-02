@@ -19,6 +19,9 @@ import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -26,16 +29,21 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -64,9 +72,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -257,25 +266,31 @@ class MainActivity : FragmentActivity() {
                                 hasLegacyInstall = false
                             }
                         )
-                    } else if (!isUnlocked) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(MaterialTheme.colorScheme.background)
-                        ) {
-                            LockScreen(
-                                preferences = preferences,
-                                repository = repository,
-                                onUnlocked = { currentScreen = Screen.Gallery },
-                                onBiometricRequest = { onCancelled, onKeyLost ->
-                                    launchBiometricPrompt(onCancelled, onKeyLost)
-                                },
-                                onBiometricEnroll = { vmkCopy, onDone ->
-                                    launchBiometricEnrollment(vmkCopy, onDone)
-                                }
-                            )
-                        }
                     } else {
+                        Crossfade(
+                            targetState = isUnlocked,
+                            animationSpec = tween(durationMillis = 280),
+                            label = "VaultUnlockTransition"
+                        ) { unlocked ->
+                            if (!unlocked) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(MaterialTheme.colorScheme.background)
+                                ) {
+                                    LockScreen(
+                                        preferences = preferences,
+                                        repository = repository,
+                                        onUnlocked = { currentScreen = Screen.Gallery },
+                                        onBiometricRequest = { onCancelled, onKeyLost ->
+                                            launchBiometricPrompt(onCancelled, onKeyLost)
+                                        },
+                                        onBiometricEnroll = { vmkCopy, onDone ->
+                                            launchBiometricEnrollment(vmkCopy, onDone)
+                                        }
+                                    )
+                                }
+                            } else {
                         val isSelectionMode by galleryViewModel.isSelectionMode.collectAsState()
                         var viewerReturnScreen by remember { mutableStateOf<Screen>(Screen.Gallery) }
                         var viewerSourceList by remember { mutableStateOf<List<EncryptedMedia>>(emptyList()) }
@@ -390,6 +405,7 @@ class MainActivity : FragmentActivity() {
                                     }
                                     is Screen.Camera -> {
                                         BackHandler { currentScreen = Screen.Gallery }
+                                        val vaultMedia by galleryViewModel.mediaList.collectAsState()
                                         PrivateCameraScreen(
                                             cameraTempDir = repository.cameraTempDir,
                                             onPhotoCaptured = { bytes ->
@@ -398,7 +414,14 @@ class MainActivity : FragmentActivity() {
                                             onVideoCaptured = { file ->
                                                 galleryViewModel.importCapturedVideo(file)
                                             },
-                                            onClose = { currentScreen = Screen.Gallery }
+                                            onClose = { currentScreen = Screen.Gallery },
+                                            latestMedia = vaultMedia.firstOrNull(),
+                                            repository = repository,
+                                            onOpenMedia = { media ->
+                                                viewerReturnScreen = Screen.Camera
+                                                viewerSourceList = vaultMedia
+                                                currentScreen = Screen.Viewer(media, vaultMedia)
+                                            }
                                         )
                                     }
                                     is Screen.Settings -> {
@@ -468,49 +491,26 @@ class MainActivity : FragmentActivity() {
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
-                                    Surface(
-                                        shape = FloatingToolbarShape,
-                                        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.94f),
-                                        shadowElevation = 10.dp,
-                                        border = BorderStroke(
-                                            0.75.dp,
-                                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
-                                        ),
-                                        modifier = Modifier.weight(1f)
-                                    ) {
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(horizontal = 8.dp, vertical = 6.dp),
-                                            horizontalArrangement = Arrangement.SpaceEvenly,
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            FloatingNavItem(
-                                                icon = Icons.Default.PhotoLibrary,
-                                                label = "Photos",
-                                                selected = currentScreen is Screen.Gallery,
-                                                onClick = { currentScreen = Screen.Gallery }
-                                            )
-                                            FloatingNavItem(
-                                                icon = Icons.Default.Folder,
-                                                label = "Albums",
-                                                selected = currentScreen is Screen.Albums || currentScreen is Screen.AlbumDetail,
-                                                onClick = { currentScreen = Screen.Albums }
-                                            )
-                                            FloatingNavItem(
-                                                icon = Icons.Default.Search,
-                                                label = "Search",
-                                                selected = currentScreen is Screen.Search,
-                                                onClick = { currentScreen = Screen.Search }
-                                            )
-                                            FloatingNavItem(
-                                                icon = Icons.Default.Settings,
-                                                label = "Settings",
-                                                selected = currentScreen is Screen.Settings,
-                                                onClick = { currentScreen = Screen.Settings }
-                                            )
-                                        }
+                                    val activeTabIndex = when (currentScreen) {
+                                        is Screen.Gallery -> 0
+                                        is Screen.Albums, is Screen.AlbumDetail -> 1
+                                        is Screen.Search -> 2
+                                        is Screen.Settings -> 3
+                                        else -> 0
                                     }
+
+                                    LiquidFloatingNavBar(
+                                        selectedIndex = activeTabIndex,
+                                        onSelect = { idx ->
+                                            currentScreen = when (idx) {
+                                                0 -> Screen.Gallery
+                                                1 -> Screen.Albums
+                                                2 -> Screen.Search
+                                                else -> Screen.Settings
+                                            }
+                                        },
+                                        modifier = Modifier.weight(1f)
+                                    )
 
                                     // Detached Circular Quick Add / Camera Button
                                     Box {
@@ -573,6 +573,7 @@ class MainActivity : FragmentActivity() {
                                 }
                             }
                         }
+                        }
 
                         if (recoveryRequiredMsg != null) {
                             AlertDialog(
@@ -590,6 +591,7 @@ class MainActivity : FragmentActivity() {
                                     }
                                 }
                             )
+                        }
                         }
                     }
 
@@ -785,44 +787,158 @@ class MainActivity : FragmentActivity() {
 }
 
 @Composable
-private fun FloatingNavItem(
-    icon: ImageVector,
-    label: String,
-    selected: Boolean,
-    onClick: () -> Unit
+private fun LiquidFloatingNavBar(
+    selectedIndex: Int,
+    onSelect: (Int) -> Unit,
+    modifier: Modifier = Modifier
 ) {
-    val containerColor = if (selected) {
-        MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
-    } else {
-        Color.Transparent
+    val navItems = remember {
+        listOf(
+            Icons.Default.PhotoLibrary to "Photos",
+            Icons.Default.Folder to "Albums",
+            Icons.Default.Search to "Search",
+            Icons.Default.Settings to "Settings"
+        )
     }
-    val contentColor = if (selected) {
-        MaterialTheme.colorScheme.primary
-    } else {
-        MaterialTheme.colorScheme.onSurfaceVariant
+    var previousIndex by remember { mutableStateOf(selectedIndex) }
+    val movingRight = selectedIndex >= previousIndex
+    LaunchedEffect(selectedIndex) {
+        previousIndex = selectedIndex
     }
 
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-        modifier = Modifier
-            .clip(FloatingToolbarShape)
-            .background(containerColor)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 6.dp)
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = label,
-            tint = contentColor,
-            modifier = Modifier.size(20.dp)
+    Box(modifier = modifier) {
+        // Soft blurred halo border ring around the floating pill bar
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .clip(FloatingToolbarShape)
+                .blur(12.dp)
+                .border(
+                    width = 2.5.dp,
+                    brush = Brush.linearGradient(
+                        listOf(
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.28f),
+                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.36f),
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.20f)
+                        )
+                    ),
+                    shape = FloatingToolbarShape
+                )
         )
-        Spacer(modifier = Modifier.height(2.dp))
-        Text(
-            text = label,
-            fontSize = 10.sp,
-            color = contentColor,
-            maxLines = 1
-        )
+
+        Surface(
+            shape = FloatingToolbarShape,
+            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.88f),
+            shadowElevation = 12.dp,
+            border = BorderStroke(
+                width = 1.dp,
+                brush = Brush.verticalGradient(
+                    listOf(
+                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.72f),
+                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.28f)
+                    )
+                )
+            ),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            BoxWithConstraints(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 6.dp, vertical = 6.dp)
+                    .height(48.dp)
+            ) {
+                val tabWidth = maxWidth / navItems.size
+                val targetStart = tabWidth * selectedIndex
+                val targetEnd = targetStart + tabWidth
+
+                // Staggered stiffness creates an elastic liquid-droplet stretch during transitions
+                val animatedStart by animateDpAsState(
+                    targetValue = targetStart,
+                    animationSpec = spring(
+                        dampingRatio = 0.76f,
+                        stiffness = if (movingRight) 290f else 620f
+                    ),
+                    label = "liquidStart"
+                )
+                val animatedEnd by animateDpAsState(
+                    targetValue = targetEnd,
+                    animationSpec = spring(
+                        dampingRatio = 0.76f,
+                        stiffness = if (movingRight) 620f else 290f
+                    ),
+                    label = "liquidEnd"
+                )
+                val pillWidth = (animatedEnd - animatedStart).coerceAtLeast(tabWidth * 0.75f)
+
+                // Soft blurred outer rim glow under the active liquid capsule
+                Box(
+                    modifier = Modifier
+                        .offset(x = animatedStart)
+                        .width(pillWidth)
+                        .fillMaxHeight()
+                        .padding(2.dp)
+                        .clip(FloatingToolbarShape)
+                        .blur(6.dp)
+                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.22f))
+                )
+
+                // Crisp liquid glass capsule
+                Box(
+                    modifier = Modifier
+                        .offset(x = animatedStart)
+                        .width(pillWidth)
+                        .fillMaxHeight()
+                        .padding(2.dp)
+                        .clip(FloatingToolbarShape)
+                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.16f))
+                        .border(
+                            width = 0.75.dp,
+                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
+                            shape = FloatingToolbarShape
+                        )
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxSize(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    navItems.forEachIndexed { index, (icon, label) ->
+                        val isSelected = index == selectedIndex
+                        val contentColor by animateColorAsState(
+                            targetValue = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            animationSpec = tween(durationMillis = 180),
+                            label = "navItemColor"
+                        )
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center,
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .clip(FloatingToolbarShape)
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                    onClick = { onSelect(index) }
+                                )
+                        ) {
+                            Icon(
+                                imageVector = icon,
+                                contentDescription = label,
+                                tint = contentColor,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = label,
+                                fontSize = 10.sp,
+                                color = contentColor,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 }

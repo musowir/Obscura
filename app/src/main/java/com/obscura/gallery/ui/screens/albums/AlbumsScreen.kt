@@ -219,7 +219,6 @@ fun AlbumsScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(AlbumTileShape)
                         .clickable { onAlbumClick(album) }
                 ) {
                     Box(
@@ -315,20 +314,23 @@ fun AlbumsScreen(
 
                     Spacer(modifier = Modifier.height(8.dp))
 
-                    Text(
-                        text = if (isTrash) "Recently deleted" else album.name,
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.onBackground,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = "${album.itemCount} items",
-                        style = MaterialTheme.typography.bodySmall.copy(
-                            fontFeatureSettings = TabularFigures
-                        ),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    Column(modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)) {
+                        Text(
+                            text = if (isTrash) "Recently deleted" else album.name,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onBackground,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "${album.itemCount} items",
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontFeatureSettings = TabularFigures
+                            ),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1
+                        )
+                    }
                 }
             }
         }

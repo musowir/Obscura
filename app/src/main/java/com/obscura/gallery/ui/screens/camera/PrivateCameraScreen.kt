@@ -46,10 +46,10 @@ import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -298,17 +298,143 @@ fun PrivateCameraScreen(
                 }
             }
         } else {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .statusBarsPadding()
-                    .navigationBarsPadding()
-            ) {
-                // Top HUD bar (fixed position above viewfinder so frame switches never shift controls)
+            Box(modifier = Modifier.fillMaxSize()) {
+                // Full-width Rectangular Viewfinder:
+                // Photo (3:4) sits cleanly between top and bottom bars; Video (9:16) spans full screen width edge-to-edge.
+                val targetAspect = if (captureMode == CameraCaptureMode.PHOTO) 3f / 4f else 9f / 16f
+                val stageModifier = if (captureMode == CameraCaptureMode.PHOTO) {
+                    Modifier
+                        .fillMaxSize()
+                        .statusBarsPadding()
+                        .navigationBarsPadding()
+                        .padding(top = 64.dp, bottom = 192.dp)
+                } else {
+                    Modifier.fillMaxSize()
+                }
+
+                Box(
+                    modifier = stageModifier,
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .aspectRatio(targetAspect)
+                            .clipToBounds()
+                            .pointerInput(capabilities.maxZoom, useFrontCamera) {
+                                detectTapGestures(
+                                    onTap = { tap ->
+                                        focusTapPoint = tap
+                                        showExposureSlider = capabilities.exposureRange.upper > capabilities.exposureRange.lower
+                                        val nx = (tap.x / size.width.toFloat()).coerceIn(0f, 1f)
+                                        val ny = (tap.y / size.height.toFloat()).coerceIn(0f, 1f)
+                                        cameraController.focusAt(nx, ny)
+                                    }
+                                )
+                            }
+                            .pointerInput(capabilities.minZoom, capabilities.maxZoom) {
+                                awaitEachGesture {
+                                    awaitFirstDown(requireUnconsumed = false)
+                                    do {
+                                        val event = awaitPointerEvent()
+                                        val pressedCount = event.changes.count { it.pressed }
+                                        if (pressedCount >= 2 && capabilities.maxZoom > capabilities.minZoom + 0.05f) {
+                                            val z = event.calculateZoom()
+                                            if (z != 1f) {
+                                                val nextZoom = (zoomRatio * z).coerceIn(capabilities.minZoom, capabilities.maxZoom)
+                                                zoomRatio = nextZoom
+                                                cameraController.setZoomRatio(nextZoom)
+                                                event.changes.forEach { it.consume() }
+                                            }
+                                        }
+                                    } while (event.changes.any { it.pressed })
+                                }
+                            }
+                    ) {
+                        AndroidView(
+                            factory = { ctx ->
+                                TextureView(ctx).apply {
+                                    surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+                                        override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) {
+                                            cameraController.attachSurface(this@apply, useFrontCamera)
+                                        }
+
+                                        override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) {
+                                            cameraController.configureTransform(this@apply, w, h)
+                                        }
+
+                                        override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
+                                            cameraController.closeCamera()
+                                            return true
+                                        }
+
+                                        override fun onSurfaceTextureUpdated(st: SurfaceTexture) {}
+                                    }
+                                }
+                            },
+                            update = { textureView ->
+                                if (textureView.isAvailable && !isRecording) {
+                                    cameraController.switchLensIfNeeded(textureView, useFrontCamera)
+                                }
+                            },
+                            modifier = Modifier.fillMaxSize()
+                        )
+
+                        // Rule of thirds 3x3 grid overlay
+                        if (showGridLines) {
+                            Canvas(modifier = Modifier.fillMaxSize()) {
+                                val lineColor = Color.White.copy(alpha = 0.28f)
+                                val stroke = 1.dp.toPx()
+                                for (i in 1..2) {
+                                    val gx = size.width * i / 3f
+                                    val gy = size.height * i / 3f
+                                    drawLine(lineColor, Offset(gx, 0f), Offset(gx, size.height), strokeWidth = stroke)
+                                    drawLine(lineColor, Offset(0f, gy), Offset(size.width, gy), strokeWidth = stroke)
+                                }
+                            }
+                        }
+
+                        // Focus Reticle at tap coordinate
+                        val tap = focusTapPoint
+                        if (tap != null) {
+                            val reticleRadius by animateFloatAsState(
+                                targetValue = 30f,
+                                animationSpec = tween(180),
+                                label = "focusReticle"
+                            )
+                            Canvas(modifier = Modifier.fillMaxSize()) {
+                                drawCircle(
+                                    color = Color(0xFFFFD54F),
+                                    radius = reticleRadius.dp.toPx(),
+                                    center = tap,
+                                    style = Stroke(width = 2.dp.toPx())
+                                )
+                                drawCircle(
+                                    color = Color(0xFFFFD54F).copy(alpha = 0.35f),
+                                    radius = 4.dp.toPx(),
+                                    center = tap
+                                )
+                            }
+                        }
+
+                        // Brief shutter blackout flash on capture
+                        if (shutterFlash) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(Color.Black.copy(alpha = 0.65f))
+                            )
+                        }
+                    }
+                }
+
+                // Pinned Top HUD bar (fixed position regardless of frame mode)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                        .statusBarsPadding()
+                        .padding(horizontal = 14.dp, vertical = 10.dp)
+                        .align(Alignment.TopCenter),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -417,181 +543,62 @@ fun PrivateCameraScreen(
                     }
                 }
 
-                // Middle Viewfinder Stage: strictly fits inside available space with crisp rectangular corners
-                BoxWithConstraints(
+                // Exposure EV Compensation Strip pinned at CenterEnd
+                AnimatedVisibility(
+                    visible = showExposureSlider && capabilities.exposureRange.upper > capabilities.exposureRange.lower,
+                    enter = fadeIn(),
+                    exit = fadeOut(),
                     modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth(),
-                    contentAlignment = Alignment.Center
+                        .align(Alignment.CenterEnd)
+                        .padding(end = 12.dp)
                 ) {
-                    val targetAspect = if (captureMode == CameraCaptureMode.PHOTO) 3f / 4f else 9f / 16f
-                    val containerAspect = (maxWidth.value / maxHeight.value.coerceAtLeast(1f))
-                    val frameWidth = if (containerAspect > targetAspect) {
-                        maxHeight * targetAspect
-                    } else {
-                        maxWidth
-                    }
-                    val frameHeight = if (containerAspect > targetAspect) {
-                        maxHeight
-                    } else {
-                        maxWidth / targetAspect
-                    }
-
-                    Box(
-                        modifier = Modifier
-                            .size(frameWidth, frameHeight)
-                            .clipToBounds()
-                            .pointerInput(capabilities.maxZoom, useFrontCamera) {
-                                detectTapGestures(
-                                    onTap = { tap ->
-                                        focusTapPoint = tap
-                                        showExposureSlider = capabilities.exposureRange.upper > capabilities.exposureRange.lower
-                                        val nx = (tap.x / size.width.toFloat()).coerceIn(0f, 1f)
-                                        val ny = (tap.y / size.height.toFloat()).coerceIn(0f, 1f)
-                                        cameraController.focusAt(nx, ny)
-                                    }
-                                )
-                            }
-                            .pointerInput(capabilities.minZoom, capabilities.maxZoom) {
-                                awaitEachGesture {
-                                    awaitFirstDown(requireUnconsumed = false)
-                                    do {
-                                        val event = awaitPointerEvent()
-                                        val pressedCount = event.changes.count { it.pressed }
-                                        if (pressedCount >= 2 && capabilities.maxZoom > capabilities.minZoom + 0.05f) {
-                                            val z = event.calculateZoom()
-                                            if (z != 1f) {
-                                                val nextZoom = (zoomRatio * z).coerceIn(capabilities.minZoom, capabilities.maxZoom)
-                                                zoomRatio = nextZoom
-                                                cameraController.setZoomRatio(nextZoom)
-                                                event.changes.forEach { it.consume() }
-                                            }
-                                        }
-                                    } while (event.changes.any { it.pressed })
-                                }
-                            }
+                    Surface(
+                        color = Color.Black.copy(alpha = 0.60f),
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f))
                     ) {
-                        AndroidView(
-                            factory = { ctx ->
-                                TextureView(ctx).apply {
-                                    surfaceTextureListener = object : TextureView.SurfaceTextureListener {
-                                        override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) {
-                                            cameraController.attachSurface(this@apply, useFrontCamera)
-                                        }
-
-                                        override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) {
-                                            cameraController.configureTransform(this@apply, w, h)
-                                        }
-
-                                        override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
-                                            cameraController.closeCamera()
-                                            return true
-                                        }
-
-                                        override fun onSurfaceTextureUpdated(st: SurfaceTexture) {}
-                                    }
-                                }
-                            },
-                            update = { textureView ->
-                                if (textureView.isAvailable && !isRecording) {
-                                    cameraController.switchLensIfNeeded(textureView, useFrontCamera)
-                                }
-                            },
-                            modifier = Modifier.fillMaxSize()
-                        )
-
-                        // Rule of thirds 3x3 grid overlay
-                        if (showGridLines) {
-                            Canvas(modifier = Modifier.fillMaxSize()) {
-                                val lineColor = Color.White.copy(alpha = 0.28f)
-                                val stroke = 1.dp.toPx()
-                                for (i in 1..2) {
-                                    val gx = size.width * i / 3f
-                                    val gy = size.height * i / 3f
-                                    drawLine(lineColor, Offset(gx, 0f), Offset(gx, size.height), strokeWidth = stroke)
-                                    drawLine(lineColor, Offset(0f, gy), Offset(size.width, gy), strokeWidth = stroke)
-                                }
-                            }
-                        }
-
-                        // Focus Reticle at tap coordinate
-                        val tap = focusTapPoint
-                        if (tap != null) {
-                            val reticleRadius by animateFloatAsState(
-                                targetValue = 30f,
-                                animationSpec = tween(180),
-                                label = "focusReticle"
-                            )
-                            Canvas(modifier = Modifier.fillMaxSize()) {
-                                drawCircle(
-                                    color = Color(0xFFFFD54F),
-                                    radius = reticleRadius.dp.toPx(),
-                                    center = tap,
-                                    style = Stroke(width = 2.dp.toPx())
-                                )
-                                drawCircle(
-                                    color = Color(0xFFFFD54F).copy(alpha = 0.35f),
-                                    radius = 4.dp.toPx(),
-                                    center = tap
-                                )
-                            }
-                        }
-
-                        // Brief shutter blackout flash on capture
-                        if (shutterFlash) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .background(Color.Black.copy(alpha = 0.65f))
-                            )
-                        }
-                    }
-
-                    // Exposure EV Compensation Strip anchored cleanly at right of stage
-                    androidx.compose.animation.AnimatedVisibility(
-                        visible = showExposureSlider && capabilities.exposureRange.upper > capabilities.exposureRange.lower,
-                        enter = fadeIn(),
-                        exit = fadeOut(),
-                        modifier = Modifier
-                            .align(Alignment.CenterEnd)
-                            .padding(end = 12.dp)
-                    ) {
-                        Surface(
-                            color = Color.Black.copy(alpha = 0.60f),
-                            shape = RoundedCornerShape(14.dp),
-                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f))
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp)
                         ) {
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp)
-                            ) {
-                                Text(
-                                    text = "EV ${if (exposureComp > 0) "+$exposureComp" else "$exposureComp"}",
-                                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = TabularFigures),
-                                    color = Color(0xFFFFD54F)
-                                )
-                                Slider(
-                                    value = exposureComp.toFloat(),
-                                    onValueChange = { next ->
-                                        val rounded = next.roundToInt().coerceIn(
-                                            capabilities.exposureRange.lower,
-                                            capabilities.exposureRange.upper
-                                        )
-                                        exposureComp = rounded
-                                        cameraController.setExposureCompensation(rounded)
-                                    },
-                                    valueRange = capabilities.exposureRange.lower.toFloat()..capabilities.exposureRange.upper.toFloat(),
-                                    colors = SliderDefaults.colors(
-                                        thumbColor = Color(0xFFFFD54F),
-                                        activeTrackColor = Color(0xFFFFD54F)
-                                    ),
-                                    modifier = Modifier.width(120.dp)
-                                )
-                            }
+                            Text(
+                                text = "EV ${if (exposureComp > 0) "+$exposureComp" else "$exposureComp"}",
+                                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = TabularFigures),
+                                color = Color(0xFFFFD54F)
+                            )
+                            Slider(
+                                value = exposureComp.toFloat(),
+                                onValueChange = { next ->
+                                    val rounded = next.roundToInt().coerceIn(
+                                        capabilities.exposureRange.lower,
+                                        capabilities.exposureRange.upper
+                                    )
+                                    exposureComp = rounded
+                                    cameraController.setExposureCompensation(rounded)
+                                },
+                                valueRange = capabilities.exposureRange.lower.toFloat()..capabilities.exposureRange.upper.toFloat(),
+                                colors = SliderDefaults.colors(
+                                    thumbColor = Color(0xFFFFD54F),
+                                    activeTrackColor = Color(0xFFFFD54F)
+                                ),
+                                modifier = Modifier.width(120.dp)
+                            )
                         }
                     }
+                }
 
-                    // Zoom Ratio Pills anchored cleanly over bottom edge of stage
+                // Stationary Bottom Camera Controls Deck (Zoom, Mode Toggle, Shot Preview / Shutter / Flip)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .align(Alignment.BottomCenter)
+                        .background(
+                            if (captureMode == CameraCaptureMode.VIDEO) Color.Black.copy(alpha = 0.42f) else Color.Transparent
+                        )
+                        .navigationBarsPadding()
+                        .padding(horizontal = 24.dp, vertical = 14.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
                     if (capabilities.maxZoom > 1.2f || capabilities.minZoom < 0.85f) {
                         val quickStops = buildList {
                             if (capabilities.minZoom < 0.85f) add(capabilities.minZoom)
@@ -603,10 +610,7 @@ fun PrivateCameraScreen(
                         Surface(
                             color = Color.Black.copy(alpha = 0.56f),
                             shape = RoundedCornerShape(20.dp),
-                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
-                            modifier = Modifier
-                                .align(Alignment.BottomCenter)
-                                .padding(bottom = 12.dp)
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f))
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
@@ -641,16 +645,9 @@ fun PrivateCameraScreen(
                                 }
                             }
                         }
+                        Spacer(modifier = Modifier.height(10.dp))
                     }
-                }
 
-                // Bottom Camera Controls Deck (stationary below viewfinder regardless of frame ratio)
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 24.dp, vertical = 14.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
                     // Mode switcher (Photo / Video)
                     Surface(
                         color = Color.Black.copy(alpha = 0.55f),
@@ -680,7 +677,7 @@ fun PrivateCameraScreen(
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(18.dp))
+                    Spacer(modifier = Modifier.height(16.dp))
 
                     // Bottom Bar: [Bottom-Left Live Shot Preview]  [Center Shutter]  [Bottom-Right Flip Lens]
                     Row(

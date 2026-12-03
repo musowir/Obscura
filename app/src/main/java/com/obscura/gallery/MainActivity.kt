@@ -924,6 +924,7 @@ private fun LiquidFloatingNavBar(
                 val h = size.height
                 if (w <= 4f || h <= 4f) return@Canvas
 
+                val strokeHalf = 0.5.dp.toPx()
                 val tabW = (w / navItems.size.toFloat()).coerceAtLeast(1f)
                 val bounds = computeLiquidDropletBounds(
                     width = w,
@@ -931,40 +932,63 @@ private fun LiquidFloatingNavBar(
                     endFrac = endFrac,
                     tabCount = navItems.size
                 )
-                val left = bounds.first
-                val right = bounds.second
-                val span = (right - left).coerceAtLeast(1f)
-                val stretch = (kotlin.math.abs(span - tabW) / tabW).coerceIn(0f, 1.5f)
-                val waistPinch = (h * 0.24f * stretch).coerceAtMost(h * 0.34f)
-                val r = (h / 2f).coerceAtMost(span / 2f)
-                val midX = (left + right) / 2f
+                val l = (bounds.first + strokeHalf).coerceAtLeast(strokeHalf)
+                val r = (bounds.second - strokeHalf).coerceAtMost(w - strokeHalf)
+                val t = strokeHalf
+                val b = h - strokeHalf
+                val span = (r - l).coerceAtLeast(2f)
+                val boxH = (b - t).coerceAtLeast(2f)
+                val stretch = (kotlin.math.abs(bounds.second - bounds.first - tabW) / tabW).coerceIn(0f, 1.5f)
+                val waistPinch = (boxH * 0.22f * stretch).coerceAtMost(boxH * 0.30f)
+                val cornerR = (24.dp.toPx() - strokeHalf).coerceIn(1f, minOf(boxH / 2f, span / 2f))
+                val midX = (l + r) / 2f
                 val gradRadius = (span * 0.7f).takeIf { it.isFinite() && it > 1f } ?: 1f
 
                 val dropletPath = Path().apply {
-                    moveTo(left + r, 0f)
-                    // Top edge curves smoothly inward like stretched surface tension during transit
-                    cubicTo(
-                        left + span * 0.35f, waistPinch,
-                        left + span * 0.65f, waistPinch,
-                        right - r, 0f
+                    moveTo(l + cornerR, t)
+                    if (waistPinch > 0.5f) {
+                        cubicTo(
+                            l + span * 0.35f, t + waistPinch,
+                            l + span * 0.65f, t + waistPinch,
+                            r - cornerR, t
+                        )
+                    } else {
+                        lineTo(r - cornerR, t)
+                    }
+                    arcTo(
+                        rect = androidx.compose.ui.geometry.Rect(r - 2f * cornerR, t, r, t + 2f * cornerR),
+                        startAngleDegrees = -90f,
+                        sweepAngleDegrees = 90f,
+                        forceMoveTo = false
                     )
-                    // Rounded right cap
-                    cubicTo(
-                        right + r * 0.08f, 0f,
-                        right + r * 0.08f, h,
-                        right - r, h
+                    lineTo(r, b - cornerR)
+                    arcTo(
+                        rect = androidx.compose.ui.geometry.Rect(r - 2f * cornerR, b - 2f * cornerR, r, b),
+                        startAngleDegrees = 0f,
+                        sweepAngleDegrees = 90f,
+                        forceMoveTo = false
                     )
-                    // Bottom edge mirrors waist pinch cleanly
-                    cubicTo(
-                        left + span * 0.65f, h - waistPinch,
-                        left + span * 0.35f, h - waistPinch,
-                        left + r, h
+                    if (waistPinch > 0.5f) {
+                        cubicTo(
+                            l + span * 0.65f, b - waistPinch,
+                            l + span * 0.35f, b - waistPinch,
+                            l + cornerR, b
+                        )
+                    } else {
+                        lineTo(l + cornerR, b)
+                    }
+                    arcTo(
+                        rect = androidx.compose.ui.geometry.Rect(l, b - 2f * cornerR, l + 2f * cornerR, b),
+                        startAngleDegrees = 90f,
+                        sweepAngleDegrees = 90f,
+                        forceMoveTo = false
                     )
-                    // Rounded left cap
-                    cubicTo(
-                        left - r * 0.08f, h,
-                        left - r * 0.08f, 0f,
-                        left + r, 0f
+                    lineTo(l, t + cornerR)
+                    arcTo(
+                        rect = androidx.compose.ui.geometry.Rect(l, t, l + 2f * cornerR, t + 2f * cornerR),
+                        startAngleDegrees = 180f,
+                        sweepAngleDegrees = 90f,
+                        forceMoveTo = false
                     )
                     close()
                 }

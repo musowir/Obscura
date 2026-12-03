@@ -759,7 +759,7 @@ class MainActivity : FragmentActivity() {
 
                         if (recoveryRequiredMsg != null) {
                             AlertDialog(
-                                onDismissRequest = {},
+                                onDismissRequest = { repository.dismissRecoveryNotice() },
                                 containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                                 title = { Text("Catalog recovery needed") },
                                 text = {
@@ -768,8 +768,16 @@ class MainActivity : FragmentActivity() {
                                     )
                                 },
                                 confirmButton = {
-                                    TextButton(onClick = { currentScreen = Screen.BackupRestore }) {
+                                    TextButton(onClick = {
+                                        repository.dismissRecoveryNotice()
+                                        currentScreen = Screen.BackupRestore
+                                    }) {
                                         Text("Open recovery")
+                                    }
+                                },
+                                dismissButton = {
+                                    TextButton(onClick = { repository.dismissRecoveryNotice() }) {
+                                        Text("Dismiss")
                                     }
                                 }
                             )

@@ -101,6 +101,10 @@ class VaultRepository(private val context: Context) {
     private val _recoveryRequired = MutableStateFlow<String?>(null)
     val recoveryRequired: StateFlow<String?> = _recoveryRequired.asStateFlow()
 
+    fun dismissRecoveryNotice() {
+        _recoveryRequired.value = null
+    }
+
     private val perFileKeys = ConcurrentHashMap<String, ByteArray>()
     private val mediaWrappedKeys = ConcurrentHashMap<String, ByteArray>()
 

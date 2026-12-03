@@ -304,6 +304,7 @@ class CatalogDatabaseTest {
         assertTrue(mediaDdl.contains("wrapped_file_key BLOB"))
 
         val sqlLog = mutableListOf<String>()
+        val queryLog = mutableListOf<String>()
         val spyConn = object : DatabaseConnection {
             override val isOpen = true
             override fun enableWriteAheadLogging() = true
@@ -314,6 +315,7 @@ class CatalogDatabaseTest {
             override fun update(table: String, conflictAlgorithm: Int, values: ContentValues, whereClause: String?, whereArgs: Array<out Any?>?) = 1
             override fun delete(table: String, whereClause: String?, whereArgs: Array<out Any?>?) = 1
             override fun query(sql: String, selectionArgs: Array<out Any?>?): Cursor {
+                queryLog.add(sql)
                 val handler = java.lang.reflect.InvocationHandler { _, method, _ ->
                     when (method.name) {
                         "moveToNext" -> false
@@ -332,7 +334,11 @@ class CatalogDatabaseTest {
 
         CatalogDatabase.initializeSchema(spyConn)
         assertTrue(
-            "initializeSchema must enable PRAGMA secure_delete = ON",
+            "initializeSchema must enable PRAGMA secure_delete = ON via query()",
+            queryLog.any { it.contains("PRAGMA secure_delete = ON", ignoreCase = true) }
+        )
+        assertFalse(
+            "PRAGMA secure_delete = ON must not be executed via execSQL() (throws on SQLCipher)",
             sqlLog.any { it.contains("PRAGMA secure_delete = ON", ignoreCase = true) }
         )
 

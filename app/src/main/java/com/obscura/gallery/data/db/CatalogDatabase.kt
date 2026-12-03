@@ -148,8 +148,11 @@ open class CatalogDatabase(
         fun initializeSchema(connection: DatabaseConnection) {
             connection.enableWriteAheadLogging()
             connection.execSQL("PRAGMA foreign_keys = ON;")
-            connection.execSQL("PRAGMA secure_delete = ON;")
             connection.execSQL("PRAGMA synchronous = NORMAL;")
+            try {
+                // PRAGMA secure_delete = ON returns a row in SQLite/SQLCipher, so it must run via query().
+                connection.query("PRAGMA secure_delete = ON;").use { it.moveToFirst() }
+            } catch (_: Exception) {}
             for (statement in SCHEMA_CREATE_STATEMENTS) {
                 connection.execSQL(statement)
             }
@@ -331,7 +334,7 @@ open class CatalogDatabase(
      */
     fun flushAndPurgeDeletedPages() {
         try {
-            db.query("PRAGMA wal_checkpoint(TRUNCATE);").use {}
+            db.query("PRAGMA wal_checkpoint(TRUNCATE);").use { it.moveToFirst() }
         } catch (_: Exception) {}
         try {
             db.execSQL("VACUUM;")
@@ -340,7 +343,7 @@ open class CatalogDatabase(
 
     fun checkpointWal() {
         try {
-            db.query("PRAGMA wal_checkpoint(TRUNCATE);").use {}
+            db.query("PRAGMA wal_checkpoint(TRUNCATE);").use { it.moveToFirst() }
         } catch (_: Exception) {}
     }
 

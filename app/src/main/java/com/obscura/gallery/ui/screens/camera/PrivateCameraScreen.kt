@@ -46,10 +46,10 @@ import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -93,6 +93,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
@@ -297,525 +298,541 @@ fun PrivateCameraScreen(
                 }
             }
         } else {
-            // Viewfinder TextureView sized cleanly to true 3:4 sensor FOV (or 9:16 video) without double crop
-            Box(
+            Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .statusBarsPadding()
-                    .padding(top = 60.dp, bottom = 148.dp),
-                contentAlignment = Alignment.Center
+                    .navigationBarsPadding()
             ) {
-                Box(
+                // Top HUD bar (fixed position above viewfinder so frame switches never shift controls)
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .aspectRatio(if (captureMode == CameraCaptureMode.PHOTO) 3f / 4f else 9f / 16f)
-                        .clip(RoundedCornerShape(18.dp))
-                        .pointerInput(capabilities.maxZoom, useFrontCamera) {
-                            detectTapGestures(
-                                onTap = { tap ->
-                                    focusTapPoint = tap
-                                    showExposureSlider = capabilities.exposureRange.upper > capabilities.exposureRange.lower
-                                    val nx = (tap.x / size.width.toFloat()).coerceIn(0f, 1f)
-                                    val ny = (tap.y / size.height.toFloat()).coerceIn(0f, 1f)
-                                    cameraController.focusAt(nx, ny)
-                                }
-                            )
-                        }
-                        .pointerInput(capabilities.minZoom, capabilities.maxZoom) {
-                            awaitEachGesture {
-                                awaitFirstDown(requireUnconsumed = false)
-                                do {
-                                    val event = awaitPointerEvent()
-                                    val pressedCount = event.changes.count { it.pressed }
-                                    if (pressedCount >= 2 && capabilities.maxZoom > capabilities.minZoom + 0.05f) {
-                                        val z = event.calculateZoom()
-                                        if (z != 1f) {
-                                            val nextZoom = (zoomRatio * z).coerceIn(capabilities.minZoom, capabilities.maxZoom)
-                                            zoomRatio = nextZoom
-                                            cameraController.setZoomRatio(nextZoom)
-                                            event.changes.forEach { it.consume() }
-                                        }
-                                    }
-                                } while (event.changes.any { it.pressed })
-                            }
-                        }
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    AndroidView(
-                        factory = { ctx ->
-                            TextureView(ctx).apply {
-                                surfaceTextureListener = object : TextureView.SurfaceTextureListener {
-                                    override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) {
-                                        cameraController.attachSurface(this@apply, useFrontCamera)
-                                    }
-
-                                    override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) {
-                                        cameraController.configureTransform(this@apply, w, h)
-                                    }
-
-                                    override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
-                                        cameraController.closeCamera()
-                                        return true
-                                    }
-
-                                    override fun onSurfaceTextureUpdated(st: SurfaceTexture) {}
-                                }
-                            }
-                        },
-                        update = { textureView ->
-                            if (textureView.isAvailable && !isRecording) {
-                                cameraController.switchLensIfNeeded(textureView, useFrontCamera)
-                            }
-                        },
-                        modifier = Modifier.fillMaxSize()
-                    )
-
-                    // Rule of thirds 3x3 grid overlay
-                    if (showGridLines) {
-                        Canvas(modifier = Modifier.fillMaxSize()) {
-                            val lineColor = Color.White.copy(alpha = 0.28f)
-                            val stroke = 1.dp.toPx()
-                            for (i in 1..2) {
-                                val gx = size.width * i / 3f
-                                val gy = size.height * i / 3f
-                                drawLine(lineColor, Offset(gx, 0f), Offset(gx, size.height), strokeWidth = stroke)
-                                drawLine(lineColor, Offset(0f, gy), Offset(size.width, gy), strokeWidth = stroke)
-                            }
-                        }
-                    }
-
-                    // Focus Reticle at tap coordinate
-                    val tap = focusTapPoint
-                    if (tap != null) {
-                        val reticleRadius by animateFloatAsState(
-                            targetValue = 30f,
-                            animationSpec = tween(180),
-                            label = "focusReticle"
-                        )
-                        Canvas(modifier = Modifier.fillMaxSize()) {
-                            drawCircle(
-                                color = Color(0xFFFFD54F),
-                                radius = reticleRadius.dp.toPx(),
-                                center = tap,
-                                style = Stroke(width = 2.dp.toPx())
-                            )
-                            drawCircle(
-                                color = Color(0xFFFFD54F).copy(alpha = 0.35f),
-                                radius = 4.dp.toPx(),
-                                center = tap
-                            )
-                        }
-                    }
-
-                    // Brief shutter blackout flash on capture
-                    if (shutterFlash) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(Color.Black.copy(alpha = 0.65f))
-                        )
-                    }
-                }
-            }
-
-            // Exposure EV Compensation Strip when focus is active
-            AnimatedVisibility(
-                visible = showExposureSlider && capabilities.exposureRange.upper > capabilities.exposureRange.lower,
-                enter = fadeIn(),
-                exit = fadeOut(),
-                modifier = Modifier
-                    .align(Alignment.CenterEnd)
-                    .padding(end = 16.dp)
-            ) {
-                Surface(
-                    color = Color.Black.copy(alpha = 0.55f),
-                    shape = RoundedCornerShape(16.dp),
-                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f))
-                ) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 12.dp)
-                    ) {
-                        Text(
-                            text = "EV ${if (exposureComp > 0) "+$exposureComp" else "$exposureComp"}",
-                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = TabularFigures),
-                            color = Color(0xFFFFD54F)
-                        )
-                        Slider(
-                            value = exposureComp.toFloat(),
-                            onValueChange = { next ->
-                                val rounded = next.roundToInt().coerceIn(
-                                    capabilities.exposureRange.lower,
-                                    capabilities.exposureRange.upper
-                                )
-                                exposureComp = rounded
-                                cameraController.setExposureCompensation(rounded)
-                            },
-                            valueRange = capabilities.exposureRange.lower.toFloat()..capabilities.exposureRange.upper.toFloat(),
-                            colors = SliderDefaults.colors(
-                                thumbColor = Color(0xFFFFD54F),
-                                activeTrackColor = Color(0xFFFFD54F)
-                            ),
-                            modifier = Modifier.width(120.dp)
-                        )
-                    }
-                }
-            }
-
-            // Top HUD bar (Close, Direct-to-vault status / timer, Flash, Grid, Switch Lens)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .statusBarsPadding()
-                    .padding(horizontal = 14.dp, vertical = 12.dp)
-                    .align(Alignment.TopCenter),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                IconButton(
-                    onClick = { if (!isRecording) onClose() },
-                    modifier = Modifier
-                        .size(44.dp)
-                        .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.45f))
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = "Close camera",
-                        tint = Color.White
-                    )
-                }
-
-                // Direct-to-vault badge or recording timer
-                Surface(
-                    color = if (isRecording) Color(0xCCBA1A1A) else Color.Black.copy(alpha = 0.55f),
-                    shape = RoundedCornerShape(20.dp),
-                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f))
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        if (isRecording) {
-                            Box(
-                                modifier = Modifier
-                                    .size(8.dp)
-                                    .clip(CircleShape)
-                                    .background(Color.White)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            val mins = recordingSeconds / 60
-                            val secs = recordingSeconds % 60
-                            Text(
-                                text = "%02d:%02d".format(mins, secs),
-                                style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = TabularFigures),
-                                color = Color.White
-                            )
-                        } else {
-                            Icon(
-                                imageVector = Icons.Default.Lock,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = statusText ?: "Direct to vault",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = Color.White
-                            )
-                        }
-                    }
-                }
-
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    if (capabilities.hasFlash) {
-                        IconButton(
-                            onClick = {
-                                val next = when (flashMode) {
-                                    CameraFlashMode.OFF -> CameraFlashMode.AUTO
-                                    CameraFlashMode.AUTO -> CameraFlashMode.ON
-                                    CameraFlashMode.ON -> CameraFlashMode.TORCH
-                                    CameraFlashMode.TORCH -> CameraFlashMode.OFF
-                                }
-                                flashMode = next
-                                cameraController.setFlashMode(next)
-                            },
-                            modifier = Modifier
-                                .size(40.dp)
-                                .clip(CircleShape)
-                                .background(Color.Black.copy(alpha = 0.45f))
-                        ) {
-                            Icon(
-                                imageVector = when (flashMode) {
-                                    CameraFlashMode.OFF -> Icons.Default.FlashOff
-                                    CameraFlashMode.AUTO -> Icons.Default.FlashAuto
-                                    CameraFlashMode.ON -> Icons.Default.FlashOn
-                                    CameraFlashMode.TORCH -> Icons.Default.Highlight
-                                },
-                                contentDescription = "Flash ${flashMode.label}",
-                                tint = if (flashMode == CameraFlashMode.OFF) Color.White else Color(0xFFFFD54F),
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                    }
-
                     IconButton(
-                        onClick = { showGridLines = !showGridLines },
+                        onClick = { if (!isRecording) onClose() },
                         modifier = Modifier
-                            .size(40.dp)
+                            .size(44.dp)
                             .clip(CircleShape)
                             .background(Color.Black.copy(alpha = 0.45f))
                     ) {
                         Icon(
-                            imageVector = if (showGridLines) Icons.Default.GridOn else Icons.Default.GridOff,
-                            contentDescription = "Toggle grid lines",
-                            tint = if (showGridLines) MaterialTheme.colorScheme.primary else Color.White,
-                            modifier = Modifier.size(20.dp)
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "Close camera",
+                            tint = Color.White
                         )
                     }
-                }
-            }
 
-            // Bottom Controls HUD: Zoom Pills, Photo/Video Mode Switcher, Thumbnail + Shutter + Switch Lens
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .padding(bottom = 26.dp, start = 24.dp, end = 24.dp)
-                    .align(Alignment.BottomCenter),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                // Quick Zoom Ratio Pills (includes ultrawide < 1x if supported)
-                if (capabilities.maxZoom > 1.2f || capabilities.minZoom < 0.85f) {
-                    val quickStops = buildList {
-                        if (capabilities.minZoom < 0.85f) add(capabilities.minZoom)
-                        add(1.0f)
-                        if (capabilities.maxZoom >= 2.0f) add(2.0f)
-                        if (capabilities.maxZoom >= 3.0f) add(3.0f)
-                        if (capabilities.maxZoom >= 5.0f) add(5.0f)
-                    }
+                    // Direct-to-vault badge or recording timer
                     Surface(
-                        color = Color.Black.copy(alpha = 0.48f),
+                        color = if (isRecording) Color(0xCCBA1A1A) else Color.Black.copy(alpha = 0.55f),
                         shape = RoundedCornerShape(20.dp),
-                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f))
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f))
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            quickStops.forEach { stop ->
-                                val isNearStop = abs(zoomRatio - stop) < 0.2f
-                                val label = if (isNearStop) {
-                                    String.format(Locale.US, "%.1fx", zoomRatio)
-                                } else if (stop < 1.0f) {
-                                    String.format(Locale.US, "%.1fx", stop)
-                                } else {
-                                    "${stop.toInt()}x"
-                                }
+                            if (isRecording) {
                                 Box(
                                     modifier = Modifier
+                                        .size(8.dp)
                                         .clip(CircleShape)
-                                        .background(if (isNearStop) Color.White.copy(alpha = 0.22f) else Color.Transparent)
-                                        .clickable {
-                                            zoomRatio = stop.coerceIn(capabilities.minZoom, capabilities.maxZoom)
-                                            cameraController.setZoomRatio(zoomRatio)
+                                        .background(Color.White)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                val mins = recordingSeconds / 60
+                                val secs = recordingSeconds % 60
+                                Text(
+                                    text = "%02d:%02d".format(mins, secs),
+                                    style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = TabularFigures),
+                                    color = Color.White
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Default.Lock,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = statusText ?: "Direct to vault",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = Color.White
+                                )
+                            }
+                        }
+                    }
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (capabilities.hasFlash) {
+                            IconButton(
+                                onClick = {
+                                    val next = when (flashMode) {
+                                        CameraFlashMode.OFF -> CameraFlashMode.AUTO
+                                        CameraFlashMode.AUTO -> CameraFlashMode.ON
+                                        CameraFlashMode.ON -> CameraFlashMode.TORCH
+                                        CameraFlashMode.TORCH -> CameraFlashMode.OFF
+                                    }
+                                    flashMode = next
+                                    cameraController.setFlashMode(next)
+                                },
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.Black.copy(alpha = 0.45f))
+                            ) {
+                                Icon(
+                                    imageVector = when (flashMode) {
+                                        CameraFlashMode.OFF -> Icons.Default.FlashOff
+                                        CameraFlashMode.AUTO -> Icons.Default.FlashAuto
+                                        CameraFlashMode.ON -> Icons.Default.FlashOn
+                                        CameraFlashMode.TORCH -> Icons.Default.Highlight
+                                    },
+                                    contentDescription = "Flash ${flashMode.label}",
+                                    tint = if (flashMode == CameraFlashMode.OFF) Color.White else Color(0xFFFFD54F),
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+
+                        IconButton(
+                            onClick = { showGridLines = !showGridLines },
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(CircleShape)
+                                .background(Color.Black.copy(alpha = 0.45f))
+                        ) {
+                            Icon(
+                                imageVector = if (showGridLines) Icons.Default.GridOn else Icons.Default.GridOff,
+                                contentDescription = "Toggle grid lines",
+                                tint = if (showGridLines) MaterialTheme.colorScheme.primary else Color.White,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                }
+
+                // Middle Viewfinder Stage: strictly fits inside available space with crisp rectangular corners
+                BoxWithConstraints(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    val targetAspect = if (captureMode == CameraCaptureMode.PHOTO) 3f / 4f else 9f / 16f
+                    val containerAspect = (maxWidth.value / maxHeight.value.coerceAtLeast(1f))
+                    val frameWidth = if (containerAspect > targetAspect) {
+                        maxHeight * targetAspect
+                    } else {
+                        maxWidth
+                    }
+                    val frameHeight = if (containerAspect > targetAspect) {
+                        maxHeight
+                    } else {
+                        maxWidth / targetAspect
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .size(frameWidth, frameHeight)
+                            .clipToBounds()
+                            .pointerInput(capabilities.maxZoom, useFrontCamera) {
+                                detectTapGestures(
+                                    onTap = { tap ->
+                                        focusTapPoint = tap
+                                        showExposureSlider = capabilities.exposureRange.upper > capabilities.exposureRange.lower
+                                        val nx = (tap.x / size.width.toFloat()).coerceIn(0f, 1f)
+                                        val ny = (tap.y / size.height.toFloat()).coerceIn(0f, 1f)
+                                        cameraController.focusAt(nx, ny)
+                                    }
+                                )
+                            }
+                            .pointerInput(capabilities.minZoom, capabilities.maxZoom) {
+                                awaitEachGesture {
+                                    awaitFirstDown(requireUnconsumed = false)
+                                    do {
+                                        val event = awaitPointerEvent()
+                                        val pressedCount = event.changes.count { it.pressed }
+                                        if (pressedCount >= 2 && capabilities.maxZoom > capabilities.minZoom + 0.05f) {
+                                            val z = event.calculateZoom()
+                                            if (z != 1f) {
+                                                val nextZoom = (zoomRatio * z).coerceIn(capabilities.minZoom, capabilities.maxZoom)
+                                                zoomRatio = nextZoom
+                                                cameraController.setZoomRatio(nextZoom)
+                                                event.changes.forEach { it.consume() }
+                                            }
                                         }
-                                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                                    } while (event.changes.any { it.pressed })
+                                }
+                            }
+                    ) {
+                        AndroidView(
+                            factory = { ctx ->
+                                TextureView(ctx).apply {
+                                    surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+                                        override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) {
+                                            cameraController.attachSurface(this@apply, useFrontCamera)
+                                        }
+
+                                        override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) {
+                                            cameraController.configureTransform(this@apply, w, h)
+                                        }
+
+                                        override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
+                                            cameraController.closeCamera()
+                                            return true
+                                        }
+
+                                        override fun onSurfaceTextureUpdated(st: SurfaceTexture) {}
+                                    }
+                                }
+                            },
+                            update = { textureView ->
+                                if (textureView.isAvailable && !isRecording) {
+                                    cameraController.switchLensIfNeeded(textureView, useFrontCamera)
+                                }
+                            },
+                            modifier = Modifier.fillMaxSize()
+                        )
+
+                        // Rule of thirds 3x3 grid overlay
+                        if (showGridLines) {
+                            Canvas(modifier = Modifier.fillMaxSize()) {
+                                val lineColor = Color.White.copy(alpha = 0.28f)
+                                val stroke = 1.dp.toPx()
+                                for (i in 1..2) {
+                                    val gx = size.width * i / 3f
+                                    val gy = size.height * i / 3f
+                                    drawLine(lineColor, Offset(gx, 0f), Offset(gx, size.height), strokeWidth = stroke)
+                                    drawLine(lineColor, Offset(0f, gy), Offset(size.width, gy), strokeWidth = stroke)
+                                }
+                            }
+                        }
+
+                        // Focus Reticle at tap coordinate
+                        val tap = focusTapPoint
+                        if (tap != null) {
+                            val reticleRadius by animateFloatAsState(
+                                targetValue = 30f,
+                                animationSpec = tween(180),
+                                label = "focusReticle"
+                            )
+                            Canvas(modifier = Modifier.fillMaxSize()) {
+                                drawCircle(
+                                    color = Color(0xFFFFD54F),
+                                    radius = reticleRadius.dp.toPx(),
+                                    center = tap,
+                                    style = Stroke(width = 2.dp.toPx())
+                                )
+                                drawCircle(
+                                    color = Color(0xFFFFD54F).copy(alpha = 0.35f),
+                                    radius = 4.dp.toPx(),
+                                    center = tap
+                                )
+                            }
+                        }
+
+                        // Brief shutter blackout flash on capture
+                        if (shutterFlash) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(Color.Black.copy(alpha = 0.65f))
+                            )
+                        }
+                    }
+
+                    // Exposure EV Compensation Strip anchored cleanly at right of stage
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = showExposureSlider && capabilities.exposureRange.upper > capabilities.exposureRange.lower,
+                        enter = fadeIn(),
+                        exit = fadeOut(),
+                        modifier = Modifier
+                            .align(Alignment.CenterEnd)
+                            .padding(end = 12.dp)
+                    ) {
+                        Surface(
+                            color = Color.Black.copy(alpha = 0.60f),
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f))
+                        ) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp)
+                            ) {
+                                Text(
+                                    text = "EV ${if (exposureComp > 0) "+$exposureComp" else "$exposureComp"}",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = TabularFigures),
+                                    color = Color(0xFFFFD54F)
+                                )
+                                Slider(
+                                    value = exposureComp.toFloat(),
+                                    onValueChange = { next ->
+                                        val rounded = next.roundToInt().coerceIn(
+                                            capabilities.exposureRange.lower,
+                                            capabilities.exposureRange.upper
+                                        )
+                                        exposureComp = rounded
+                                        cameraController.setExposureCompensation(rounded)
+                                    },
+                                    valueRange = capabilities.exposureRange.lower.toFloat()..capabilities.exposureRange.upper.toFloat(),
+                                    colors = SliderDefaults.colors(
+                                        thumbColor = Color(0xFFFFD54F),
+                                        activeTrackColor = Color(0xFFFFD54F)
+                                    ),
+                                    modifier = Modifier.width(120.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    // Zoom Ratio Pills anchored cleanly over bottom edge of stage
+                    if (capabilities.maxZoom > 1.2f || capabilities.minZoom < 0.85f) {
+                        val quickStops = buildList {
+                            if (capabilities.minZoom < 0.85f) add(capabilities.minZoom)
+                            add(1.0f)
+                            if (capabilities.maxZoom >= 2.0f) add(2.0f)
+                            if (capabilities.maxZoom >= 3.0f) add(3.0f)
+                            if (capabilities.maxZoom >= 5.0f) add(5.0f)
+                        }
+                        Surface(
+                            color = Color.Black.copy(alpha = 0.56f),
+                            shape = RoundedCornerShape(20.dp),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .padding(bottom = 12.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                quickStops.forEach { stop ->
+                                    val isNearStop = abs(zoomRatio - stop) < 0.2f
+                                    val label = if (isNearStop) {
+                                        String.format(Locale.US, "%.1fx", zoomRatio)
+                                    } else if (stop < 1.0f) {
+                                        String.format(Locale.US, "%.1fx", stop)
+                                    } else {
+                                        "${stop.toInt()}x"
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .background(if (isNearStop) Color.White.copy(alpha = 0.22f) else Color.Transparent)
+                                            .clickable {
+                                                zoomRatio = stop.coerceIn(capabilities.minZoom, capabilities.maxZoom)
+                                                cameraController.setZoomRatio(zoomRatio)
+                                            }
+                                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                                    ) {
+                                        Text(
+                                            text = label,
+                                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = TabularFigures),
+                                            color = if (isNearStop) Color(0xFFFFD54F) else Color.White
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Bottom Camera Controls Deck (stationary below viewfinder regardless of frame ratio)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 24.dp, vertical = 14.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    // Mode switcher (Photo / Video)
+                    Surface(
+                        color = Color.Black.copy(alpha = 0.55f),
+                        shape = RoundedCornerShape(24.dp),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f))
+                    ) {
+                        Row(modifier = Modifier.padding(4.dp)) {
+                            CameraCaptureMode.entries.forEach { mode ->
+                                val selected = captureMode == mode
+                                Surface(
+                                    color = if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+                                    shape = RoundedCornerShape(20.dp),
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(20.dp))
+                                        .clickable(enabled = !isRecording && !isCapturing) {
+                                            captureMode = mode
+                                        }
                                 ) {
                                     Text(
-                                        text = label,
-                                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = TabularFigures),
-                                        color = if (isNearStop) Color(0xFFFFD54F) else Color.White
+                                        text = if (mode == CameraCaptureMode.PHOTO) "Photo" else "Video",
+                                        color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else Color.White.copy(alpha = 0.78f),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp)
                                     )
                                 }
                             }
                         }
                     }
-                    Spacer(modifier = Modifier.height(12.dp))
-                }
 
-                // Mode switcher (Photo / Video)
-                Surface(
-                    color = Color.Black.copy(alpha = 0.55f),
-                    shape = RoundedCornerShape(24.dp),
-                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f))
-                ) {
-                    Row(modifier = Modifier.padding(4.dp)) {
-                        CameraCaptureMode.entries.forEach { mode ->
-                            val selected = captureMode == mode
-                            Surface(
-                                color = if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
-                                shape = RoundedCornerShape(20.dp),
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(20.dp))
-                                    .clickable(enabled = !isRecording && !isCapturing) {
-                                        captureMode = mode
-                                    }
-                            ) {
-                                Text(
-                                    text = if (mode == CameraCaptureMode.PHOTO) "Photo" else "Video",
-                                    color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else Color.White.copy(alpha = 0.78f),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp)
-                                )
-                            }
-                        }
-                    }
-                }
+                    Spacer(modifier = Modifier.height(18.dp))
 
-                Spacer(modifier = Modifier.height(22.dp))
-
-                // Bottom Bar: [Bottom-Left Live Shot Preview]  [Center Shutter]  [Bottom-Right Flip Lens]
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    // Bottom-Left Captured Thumbnail Preview
-                    Box(
-                        modifier = Modifier
-                            .size(54.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(Color.Black.copy(alpha = 0.5f))
-                            .border(1.5.dp, Color.White.copy(alpha = 0.55f), RoundedCornerShape(14.dp))
-                            .clickable(enabled = !isRecording && latestMedia != null) {
-                                latestMedia?.let { onOpenMedia(it) }
-                            },
-                        contentAlignment = Alignment.Center
+                    // Bottom Bar: [Bottom-Left Live Shot Preview]  [Center Shutter]  [Bottom-Right Flip Lens]
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        val ramBmp = instantPreviewBitmap
-                        when {
-                            ramBmp != null -> {
-                                Image(
-                                    bitmap = ramBmp.asImageBitmap(),
-                                    contentDescription = "Inspect last captured shot",
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize()
-                                )
-                            }
-                            latestMedia != null && repository != null -> {
-                                EncryptedThumbnail(
-                                    media = latestMedia,
-                                    repository = repository,
-                                    modifier = Modifier.fillMaxSize()
-                                )
-                            }
-                            else -> {
-                                Icon(
-                                    imageVector = Icons.Default.Photo,
-                                    contentDescription = "No recent vault media",
-                                    tint = Color.White.copy(alpha = 0.5f),
-                                    modifier = Modifier.size(22.dp)
-                                )
+                        // Bottom-Left Captured Thumbnail Preview (crisp rectangular thumbnail)
+                        Box(
+                            modifier = Modifier
+                                .size(54.dp)
+                                .clipToBounds()
+                                .background(Color.Black.copy(alpha = 0.5f))
+                                .border(1.5.dp, Color.White.copy(alpha = 0.55f))
+                                .clickable(enabled = !isRecording && latestMedia != null) {
+                                    latestMedia?.let { onOpenMedia(it) }
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            val ramBmp = instantPreviewBitmap
+                            when {
+                                ramBmp != null -> {
+                                    Image(
+                                        bitmap = ramBmp.asImageBitmap(),
+                                        contentDescription = "Inspect last captured shot",
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                }
+                                latestMedia != null && repository != null -> {
+                                    EncryptedThumbnail(
+                                        media = latestMedia,
+                                        repository = repository,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                }
+                                else -> {
+                                    Icon(
+                                        imageVector = Icons.Default.Photo,
+                                        contentDescription = "No recent vault media",
+                                        tint = Color.White.copy(alpha = 0.5f),
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                }
                             }
                         }
-                    }
 
-                    // Shutter Button
-                    Box(
-                        modifier = Modifier
-                            .size(76.dp)
-                            .clip(CircleShape)
-                            .border(3.dp, Color.White, CircleShape)
-                            .clickable(enabled = !isCapturing) {
-                                if (captureMode == CameraCaptureMode.PHOTO) {
-                                    isCapturing = true
-                                    shutterFlash = true
-                                    statusText = "Encrypting..."
-                                    cameraController.capturePhoto { jpegBytes ->
-                                        if (jpegBytes != null) {
-                                            val thumbBmp = decodePreviewThumbnail(jpegBytes)
-                                            if (thumbBmp != null) {
-                                                instantPreviewBitmap?.recycle()
-                                                instantPreviewBitmap = thumbBmp
-                                            }
-                                            onPhotoCaptured(jpegBytes)
-                                            statusText = "Saved to vault"
-                                        } else {
-                                            statusText = "Capture failed"
-                                        }
-                                        isCapturing = false
-                                    }
-                                } else {
-                                    if (!isRecording) {
-                                        isRecording = true
-                                        cameraController.startVideoRecording(withAudio = hasAudioPermission) { started ->
-                                            if (!started) {
-                                                isRecording = false
-                                                statusText = "Could not start recording"
-                                            }
-                                        }
-                                    } else {
+                        // Shutter Button
+                        Box(
+                            modifier = Modifier
+                                .size(76.dp)
+                                .clip(CircleShape)
+                                .border(3.dp, Color.White, CircleShape)
+                                .clickable(enabled = !isCapturing) {
+                                    if (captureMode == CameraCaptureMode.PHOTO) {
                                         isCapturing = true
-                                        statusText = "Encrypting video..."
-                                        isRecording = false
-                                        cameraController.stopVideoRecording { file ->
-                                            if (file != null) {
-                                                instantPreviewBitmap?.recycle()
-                                                instantPreviewBitmap = null
-                                                onVideoCaptured(file)
-                                                statusText = "Video saved to vault"
+                                        shutterFlash = true
+                                        statusText = "Encrypting..."
+                                        cameraController.capturePhoto { jpegBytes ->
+                                            if (jpegBytes != null) {
+                                                val thumbBmp = decodePreviewThumbnail(jpegBytes)
+                                                if (thumbBmp != null) {
+                                                    instantPreviewBitmap?.recycle()
+                                                    instantPreviewBitmap = thumbBmp
+                                                }
+                                                onPhotoCaptured(jpegBytes)
+                                                statusText = "Saved to vault"
                                             } else {
-                                                statusText = "Video save failed"
+                                                statusText = "Capture failed"
                                             }
                                             isCapturing = false
                                         }
+                                    } else {
+                                        if (!isRecording) {
+                                            isRecording = true
+                                            cameraController.startVideoRecording(withAudio = hasAudioPermission) { started ->
+                                                if (!started) {
+                                                    isRecording = false
+                                                    statusText = "Could not start recording"
+                                                }
+                                            }
+                                        } else {
+                                            isCapturing = true
+                                            statusText = "Encrypting video..."
+                                            isRecording = false
+                                            cameraController.stopVideoRecording { file ->
+                                                if (file != null) {
+                                                    instantPreviewBitmap?.recycle()
+                                                    instantPreviewBitmap = null
+                                                    onVideoCaptured(file)
+                                                    statusText = "Video saved to vault"
+                                                } else {
+                                                    statusText = "Video save failed"
+                                                }
+                                                isCapturing = false
+                                            }
+                                        }
                                     }
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (isCapturing) {
+                                CircularProgressIndicator(
+                                    color = MaterialTheme.colorScheme.primary,
+                                    strokeWidth = 2.5.dp,
+                                    modifier = Modifier.size(34.dp)
+                                )
+                            } else if (captureMode == CameraCaptureMode.PHOTO) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(60.dp)
+                                        .clip(CircleShape)
+                                        .background(Color.White)
+                                )
+                            } else if (isRecording) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(28.dp)
+                                        .clip(RoundedCornerShape(4.dp))
+                                        .background(Color(0xFFDF3B3B))
+                                )
+                            } else {
+                                Box(
+                                    modifier = Modifier
+                                        .size(58.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(0xFFDF3B3B))
+                                )
+                            }
+                        }
+
+                        // Bottom-Right Lens Flip Button
+                        IconButton(
+                            onClick = {
+                                if (!isRecording && !isCapturing) {
+                                    useFrontCamera = !useFrontCamera
+                                    zoomRatio = 1f
+                                    exposureComp = 0
                                 }
                             },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        if (isCapturing) {
-                            CircularProgressIndicator(
-                                color = MaterialTheme.colorScheme.primary,
-                                strokeWidth = 2.5.dp,
-                                modifier = Modifier.size(34.dp)
-                            )
-                        } else if (captureMode == CameraCaptureMode.PHOTO) {
-                            Box(
-                                modifier = Modifier
-                                    .size(60.dp)
-                                    .clip(CircleShape)
-                                    .background(Color.White)
-                            )
-                        } else if (isRecording) {
-                            Box(
-                                modifier = Modifier
-                                    .size(28.dp)
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(Color(0xFFDF3B3B))
-                            )
-                        } else {
-                            Box(
-                                modifier = Modifier
-                                    .size(58.dp)
-                                    .clip(CircleShape)
-                                    .background(Color(0xFFDF3B3B))
+                            modifier = Modifier
+                                .size(54.dp)
+                                .clip(CircleShape)
+                                .background(Color.Black.copy(alpha = 0.5f))
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Cameraswitch,
+                                contentDescription = "Switch camera",
+                                tint = Color.White,
+                                modifier = Modifier.size(24.dp)
                             )
                         }
-                    }
-
-                    // Bottom-Right Lens Flip Button
-                    IconButton(
-                        onClick = {
-                            if (!isRecording && !isCapturing) {
-                                useFrontCamera = !useFrontCamera
-                                zoomRatio = 1f
-                                exposureComp = 0
-                            }
-                        },
-                        modifier = Modifier
-                            .size(54.dp)
-                            .clip(CircleShape)
-                            .background(Color.Black.copy(alpha = 0.5f))
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Cameraswitch,
-                            contentDescription = "Switch camera",
-                            tint = Color.White,
-                            modifier = Modifier.size(24.dp)
-                        )
                     }
                 }
             }

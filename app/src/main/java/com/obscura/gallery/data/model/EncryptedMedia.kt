@@ -22,7 +22,8 @@ data class EncryptedMedia(
     val deletedAt: Long? = null,
     val durationMs: Long = 0L,
     val tags: List<String> = emptyList(),
-    val notes: String = ""
+    val notes: String = "",
+    val wrappedFileKeyBase64: String? = null
 ) {
     val isVideo: Boolean
         get() = mimeType.startsWith("video/", ignoreCase = true)
@@ -65,7 +66,10 @@ data class EncryptedMedia(
                 deletedAt = if (json.has("deletedAt") && !json.isNull("deletedAt")) json.getLong("deletedAt") else null,
                 durationMs = json.optLong("durationMs", 0L),
                 tags = parsedTags.distinct(),
-                notes = json.optString("notes", "")
+                notes = json.optString("notes", ""),
+                wrappedFileKeyBase64 = if (json.has("wrappedFileKey") && !json.isNull("wrappedFileKey")) {
+                    json.getString("wrappedFileKey")
+                } else null
             )
         }
     }
@@ -95,6 +99,9 @@ data class EncryptedMedia(
             }
             if (notes.isNotEmpty()) {
                 put("notes", notes)
+            }
+            if (wrappedFileKeyBase64 != null) {
+                put("wrappedFileKey", wrappedFileKeyBase64)
             }
         }
     }

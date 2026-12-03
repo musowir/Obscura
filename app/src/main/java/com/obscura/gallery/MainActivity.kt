@@ -1,6 +1,11 @@
 package com.obscura.gallery
 
 import android.app.Activity
+import android.content.Context
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.os.Build
 import android.os.Bundle
 import android.provider.DocumentsContract
@@ -62,6 +67,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -116,7 +122,8 @@ import java.util.concurrent.Executor
 class MainActivity : FragmentActivity() {
 
     private val galleryViewModel: GalleryViewModel by viewModels()
-    private val keystoreManager: KeystoreManager by lazy { KeystoreManager() }
+    private val keystoreManager: KeystoreManager
+        get() = (application as ObscuraApp).keystoreManager
 
     private var pendingImportAlbumId: String = EncryptedMedia.DEFAULT_ALBUM_ID
 
@@ -192,6 +199,7 @@ class MainActivity : FragmentActivity() {
             val dynamicColor by preferences.dynamicColorFlow.collectAsState()
             val isAntiScreenshot by preferences.antiScreenshotFlow.collectAsState()
             val discreetAliasId by preferences.discreetAliasFlow.collectAsState()
+            val isPanicShakeEnabled by preferences.panicShakeFlow.collectAsState()
             val activeAlias = remember(discreetAliasId) { LauncherAliasManager.fromId(discreetAliasId) }
 
             LaunchedEffect(isAntiScreenshot) {
@@ -213,6 +221,37 @@ class MainActivity : FragmentActivity() {
             ) {
                 val isUnlocked by VaultSession.isUnlocked.collectAsState()
                 val isPrivacyMaskActive by VaultSessionManager.isPrivacyMaskActive.collectAsState()
+
+                // Panic Lock Shake Gesture (Sprint E): immediately zeroes VMK & locks vault on sharp shake
+                DisposableEffect(isPanicShakeEnabled, isUnlocked) {
+                    if (!isPanicShakeEnabled || !isUnlocked) {
+                        onDispose {}
+                    } else {
+                        val sensorManager = getSystemService(Context.SENSOR_SERVICE) as? SensorManager
+                        val accel = sensorManager?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+                        var lastTriggerMs = 0L
+                        val listener = object : SensorEventListener {
+                            override fun onSensorChanged(event: SensorEvent) {
+                                val ax = event.values[0]
+                                val ay = event.values[1]
+                                val az = event.values[2]
+                                val mag = kotlin.math.sqrt(ax * ax + ay * ay + az * az)
+                                val now = System.currentTimeMillis()
+                                if (mag > 24f && now - lastTriggerMs > 1200L) {
+                                    lastTriggerMs = now
+                                    VaultSession.lock(force = true)
+                                }
+                            }
+                            override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+                        }
+                        if (accel != null) {
+                            sensorManager.registerListener(listener, accel, SensorManager.SENSOR_DELAY_UI)
+                        }
+                        onDispose {
+                            sensorManager?.unregisterListener(listener)
+                        }
+                    }
+                }
                 val recoveryRequiredMsg by repository.recoveryRequired.collectAsState()
                 val pendingDeletionUris by galleryViewModel.urisPendingDeletion.collectAsState()
 
@@ -821,6 +860,10 @@ class MainActivity : FragmentActivity() {
         onFinished: (Boolean) -> Unit
     ) {
         val preferences = (application as ObscuraApp).preferences
+        if (VaultSession.isDecoyMode.value) {
+            onFinished(false)
+            return
+        }
         val vmkCopy = vmkBytes.clone()
         val bioManager = BiometricManager.from(this)
         if (bioManager.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG) != BiometricManager.BIOMETRIC_SUCCESS) {
@@ -853,7 +896,7 @@ class MainActivity : FragmentActivity() {
                         return
                     }
                     try {
-                        val wrapped = keystoreManager.wrapSecret(cipher, vmkCopy)
+                        val wrapped = keystoreManager.wrapPrimaryBiometricSecret(cipher, vmkCopy)
                         preferences.wrappedBiometricKey = Base64.encodeToString(wrapped.ciphertext, Base64.NO_WRAP)
                         preferences.biometricIv = Base64.encodeToString(wrapped.iv, Base64.NO_WRAP)
                         preferences.isBiometricHardwareBound = true
@@ -927,7 +970,7 @@ class MainActivity : FragmentActivity() {
                     }
                     try {
                         val cipherBytes = Base64.decode(wrappedKey, Base64.NO_WRAP)
-                        val rawVmk = keystoreManager.unwrapSecret(cipher, cipherBytes)
+                        val rawVmk = keystoreManager.unwrapPrimaryBiometricSecret(cipher, cipherBytes)
                         onAuthenticated(rawVmk)
                     } catch (e: Exception) {
                         DebugLogger.e("MainActivity", "Failed unwrapping VMK with biometric cipher", e)

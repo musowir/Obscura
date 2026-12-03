@@ -102,7 +102,8 @@ open class CatalogDatabase(
                 is_favorite INTEGER NOT NULL DEFAULT 0,
                 deleted_at INTEGER,
                 tags TEXT NOT NULL DEFAULT '',
-                notes TEXT NOT NULL DEFAULT ''
+                notes TEXT NOT NULL DEFAULT '',
+                wrapped_file_key BLOB
             );
             """.trimIndent(),
             "CREATE INDEX IF NOT EXISTS idx_media_taken_at ON media(taken_at DESC);",
@@ -147,6 +148,7 @@ open class CatalogDatabase(
         fun initializeSchema(connection: DatabaseConnection) {
             connection.enableWriteAheadLogging()
             connection.execSQL("PRAGMA foreign_keys = ON;")
+            connection.execSQL("PRAGMA secure_delete = ON;")
             connection.execSQL("PRAGMA synchronous = NORMAL;")
             for (statement in SCHEMA_CREATE_STATEMENTS) {
                 connection.execSQL(statement)
@@ -170,6 +172,9 @@ open class CatalogDatabase(
                 }
                 if ("notes" !in columns) {
                     connection.execSQL("ALTER TABLE media ADD COLUMN notes TEXT NOT NULL DEFAULT '';")
+                }
+                if ("wrapped_file_key" !in columns) {
+                    connection.execSQL("ALTER TABLE media ADD COLUMN wrapped_file_key BLOB;")
                 }
             } catch (_: Exception) {
                 // Ignore if PRAGMA unsupported in custom mock connection
@@ -213,6 +218,11 @@ open class CatalogDatabase(
             put("deleted_at", media.deletedAt)
             put("tags", media.tags)
             put("notes", media.notes)
+            if (media.wrappedFileKey != null) {
+                put("wrapped_file_key", media.wrappedFileKey)
+            } else {
+                putNull("wrapped_file_key")
+            }
         }
         db.insert("media", SQLiteDatabase.CONFLICT_REPLACE, values)
     }
@@ -233,6 +243,7 @@ open class CatalogDatabase(
         val delIdx = cursor.getColumnIndexOrThrow("deleted_at")
         val tagsIdx = cursor.getColumnIndex("tags")
         val notesIdx = cursor.getColumnIndex("notes")
+        val keyIdx = cursor.getColumnIndex("wrapped_file_key")
 
         while (cursor.moveToNext()) {
             list.add(
@@ -250,7 +261,8 @@ open class CatalogDatabase(
                     isFavorite = cursor.getInt(favIdx) == 1,
                     deletedAt = if (cursor.isNull(delIdx)) null else cursor.getLong(delIdx),
                     tags = if (tagsIdx >= 0 && !cursor.isNull(tagsIdx)) cursor.getString(tagsIdx) else "",
-                    notes = if (notesIdx >= 0 && !cursor.isNull(notesIdx)) cursor.getString(notesIdx) else ""
+                    notes = if (notesIdx >= 0 && !cursor.isNull(notesIdx)) cursor.getString(notesIdx) else "",
+                    wrappedFileKey = if (keyIdx >= 0 && !cursor.isNull(keyIdx)) cursor.getBlob(keyIdx) else null
                 )
             )
         }
@@ -311,6 +323,25 @@ open class CatalogDatabase(
         db.delete("media", "id = ?", arrayOf(mediaId))
         db.delete("thumbnails", "media_id = ?", arrayOf(mediaId))
         db.delete("album_media", "media_id = ?", arrayOf(mediaId))
+    }
+
+    /**
+     * Flushes WAL pages and reclaims freed pages with zero-overwrite under PRAGMA secure_delete=ON
+     * so deleted wrapped file keys cannot persist in SQLite free lists or WAL logs.
+     */
+    fun flushAndPurgeDeletedPages() {
+        try {
+            db.query("PRAGMA wal_checkpoint(TRUNCATE);").use {}
+        } catch (_: Exception) {}
+        try {
+            db.execSQL("VACUUM;")
+        } catch (_: Exception) {}
+    }
+
+    fun checkpointWal() {
+        try {
+            db.query("PRAGMA wal_checkpoint(TRUNCATE);").use {}
+        } catch (_: Exception) {}
     }
 
     // --- Thumbnail Operations ---

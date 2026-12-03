@@ -1,8 +1,7 @@
-package com.obscura.gallery.ui.theme
+package com.obscura.gallery.ui.designsystem
 
 import android.content.Context
 import android.os.Build
-import android.os.CombinedVibration
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
@@ -11,7 +10,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
 
 /**
- * Mechanical Vault Tumbler Haptic Feedback Engine
+ * Mechanical Vault Tumbler Haptic Feedback Engine.
  * Synthesizes crisp micro-actuations, rotary dial detents, and heavy deadbolt releases.
  */
 class ObscuraHapticController(context: Context) {
@@ -40,7 +39,7 @@ class ObscuraHapticController(context: Context) {
     }
 
     /**
-     * Analog safe dial rotation detent when scrambling keys or scrubbing timeline.
+     * Analog safe dial rotation detent when scrubbing timeline.
      */
     fun onDialTick() {
         if (vibrator == null || !vibrator.hasVibrator()) return

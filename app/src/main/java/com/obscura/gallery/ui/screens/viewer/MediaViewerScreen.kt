@@ -786,17 +786,11 @@ private fun EncryptedImagePage(
 
     LaunchedEffect(media.id, media.blobFileName) {
         isLoading = true
-        withContext(Dispatchers.IO) {
-            val payload = repository.getFullMedia(media)
-            if (payload != null) {
-                val bmp = com.obscura.gallery.util.ImageOrientationUtil.decodeOrientedBitmap(payload.fullImageBytes)
-                if (bmp != null) {
-                    fullBitmap = bmp
-                }
-                SecureMemory.wipe(payload.fullImageBytes)
-            }
-            isLoading = false
+        val bmp = repository.decodeDisplayBitmap(media)
+        if (bmp != null) {
+            fullBitmap = bmp
         }
+        isLoading = false
     }
 
     DisposableEffect(media.id, media.blobFileName) {
@@ -933,6 +927,7 @@ private fun EncryptedVideoPage(
     var isPrepared by remember(media.id) { mutableStateOf(false) }
     var isPlaying by remember(media.id) { mutableStateOf(false) }
     var isMuted by remember(media.id) { mutableStateOf(false) }
+    var playbackSpeed by remember(media.id) { mutableFloatStateOf(1.0f) }
     var loadError by remember(media.id) { mutableStateOf(false) }
     var durationMs by remember(media.id) { mutableIntStateOf(media.durationMs.toInt()) }
     var positionMs by remember(media.id) { mutableIntStateOf(0) }
@@ -1122,6 +1117,31 @@ private fun EncryptedVideoPage(
                                 style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = TabularFigures),
                                 color = Color.White
                             )
+                            TextButton(
+                                onClick = {
+                                    val nextSpeed = when (playbackSpeed) {
+                                        1.0f -> 1.5f
+                                        1.5f -> 2.0f
+                                        2.0f -> 0.5f
+                                        else -> 1.0f
+                                    }
+                                    playbackSpeed = nextSpeed
+                                    try {
+                                        val mp = mediaPlayer
+                                        if (mp != null && isPrepared) {
+                                            mp.playbackParams = mp.playbackParams.setSpeed(nextSpeed)
+                                        }
+                                    } catch (_: Exception) {}
+                                },
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+                                modifier = Modifier.height(30.dp)
+                            ) {
+                                Text(
+                                    text = if (playbackSpeed == 1.0f) "1x" else "${playbackSpeed}x",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = TabularFigures),
+                                    color = if (playbackSpeed != 1.0f) MaterialTheme.colorScheme.primary else Color.White
+                                )
+                            }
                             IconButton(
                                 onClick = {
                                     val nextMute = !isMuted

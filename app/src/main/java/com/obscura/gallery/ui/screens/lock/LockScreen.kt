@@ -42,9 +42,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -69,6 +71,7 @@ import com.obscura.gallery.ObscuraApp
 import com.obscura.gallery.core.crypto.Argon2KeyDerivation
 import com.obscura.gallery.core.crypto.PasscodePolicy
 import com.obscura.gallery.core.crypto.VaultContainerManager
+import com.obscura.gallery.core.keystore.KeystoreManager
 import com.obscura.gallery.crypto.SecureMemory
 import com.obscura.gallery.data.model.VaultSession
 import com.obscura.gallery.data.repository.VaultPreferences
@@ -76,8 +79,8 @@ import com.obscura.gallery.data.repository.VaultRepository
 import com.obscura.gallery.ui.components.ApertureIrisIndicator
 import com.obscura.gallery.ui.components.ApertureState
 import com.obscura.gallery.ui.designsystem.ControlShape
+import com.obscura.gallery.ui.designsystem.rememberObscuraHaptics
 import com.obscura.gallery.ui.screens.security.BackupRestoreScreen
-import com.obscura.gallery.ui.theme.rememberObscuraHaptics
 import com.obscura.gallery.util.LauncherAliasManager
 import com.obscura.gallery.util.SilentIntruderCapture
 import java.security.SecureRandom
@@ -134,9 +137,19 @@ fun LockScreen(
     var showKeypad by remember { mutableStateOf(!hasBiometrics) }
     var usePassphraseKeyboard by remember { mutableStateOf(false) }
 
-    var enteredPin by remember { mutableStateOf("") }
-    var setupFirstPin by remember { mutableStateOf("") }
+    val pinBuffer = remember { CharArray(6) }
+    var pinBufferLen by remember { mutableIntStateOf(0) }
+    var passphraseInput by remember { mutableStateOf("") }
+    var setupFirstChars by remember { mutableStateOf<CharArray?>(null) }
     var isConfirmingSetup by remember { mutableStateOf(false) }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            SecureMemory.wipe(pinBuffer)
+            setupFirstChars?.let { SecureMemory.wipe(it) }
+            setupFirstChars = null
+        }
+    }
     var hasError by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var isProcessing by remember { mutableStateOf(false) }
@@ -205,19 +218,23 @@ fun LockScreen(
             delay(600)
             hasError = false
             errorMessage = null
-            enteredPin = ""
+            SecureMemory.wipe(pinBuffer)
+            pinBufferLen = 0
+            passphraseInput = ""
             isProcessing = false
         }
     }
 
-    fun processAttempt(pin: String) {
-        if (isProcessing) return
+    fun processAttempt(pinChars: CharArray) {
+        if (isProcessing) {
+            SecureMemory.wipe(pinChars)
+            return
+        }
         isProcessing = true
 
         scope.launch {
             if (!isVaultInitialized) {
                 // First time setup
-                val pinChars = pin.toCharArray()
                 val validation = PasscodePolicy.validate(pinChars)
 
                 if (!validation.isValid) {
@@ -228,34 +245,55 @@ fun LockScreen(
                 }
 
                 if (!isConfirmingSetup) {
-                    setupFirstPin = pin
-                    isConfirmingSetup = true
-                    enteredPin = ""
-                    isProcessing = false
+                    setupFirstChars?.let { SecureMemory.wipe(it) }
+                    setupFirstChars = pinChars.clone()
                     SecureMemory.wipe(pinChars)
+                    isConfirmingSetup = true
+                    SecureMemory.wipe(pinBuffer)
+                    pinBufferLen = 0
+                    passphraseInput = ""
+                    isProcessing = false
                 } else {
-                    if (pin == setupFirstPin) {
-                        // Initialize primary and decoy vaults with unguessable initial decoy passcode
-                        withContext(Dispatchers.IO) {
-                            val randomBytes = ByteArray(16).also { SecureRandom().nextBytes(it) }
-                            val decoyPasscode = randomBytes.joinToString("") { "%02x".format(it) }.toCharArray()
-                            try {
-                                containerManager.initializeVaults(
-                                    primaryPasscode = pinChars,
-                                    decoyPasscode = decoyPasscode,
-                                    params = Argon2KeyDerivation.DEFAULT_PARAMS
-                                )
-                            } finally {
-                                SecureMemory.wipe(decoyPasscode)
-                            }
-                        }
+                    val firstChars = setupFirstChars
+                    if (firstChars != null && pinChars.contentEquals(firstChars)) {
+                        SecureMemory.wipe(firstChars)
+                        setupFirstChars = null
 
-                        // Unlock vault
-                        val unlockRes = withContext(Dispatchers.IO) {
-                            containerManager.unlock(pinChars)
+                        // Initialize primary and decoy vaults bound to Keystore hardware device secret (S-01 + S-13)
+                        val unlockRes = try {
+                            withContext(Dispatchers.IO) {
+                                val deviceSecret = app.resolveDeviceSecret()
+                                val calibratedParams = app.resolveArgon2Params()
+                                val randomBytes = ByteArray(16).also { SecureRandom().nextBytes(it) }
+                                val decoyPasscode = randomBytes.joinToString("") { "%02x".format(it) }.toCharArray()
+                                try {
+                                    containerManager.initializeVaults(
+                                        primaryPasscode = pinChars,
+                                        decoyPasscode = decoyPasscode,
+                                        keystoreSecret = deviceSecret,
+                                        params = calibratedParams
+                                    )
+                                    containerManager.unlock(
+                                        passcode = pinChars,
+                                        keystoreSecret = deviceSecret,
+                                        jitterMaxMs = 20
+                                    )
+                                } finally {
+                                    SecureMemory.wipe(decoyPasscode)
+                                    SecureMemory.wipe(deviceSecret)
+                                }
+                            }
+                        } catch (e: KeystoreManager.VaultKeyLostException) {
+                            SecureMemory.wipe(pinChars)
+                            isVaultKeyLost = true
+                            isProcessing = false
+                            return@launch
                         }
 
                         SecureMemory.wipe(pinChars)
+                        SecureMemory.wipe(pinBuffer)
+                        pinBufferLen = 0
+                        passphraseInput = ""
 
                         if (unlockRes is VaultContainerManager.UnlockResult.Success) {
                             val vmkCopyForBio = unlockRes.vmk.clone()
@@ -277,27 +315,52 @@ fun LockScreen(
                             triggerError("Failed to initialize vault.")
                         }
                     } else {
+                        firstChars?.let { SecureMemory.wipe(it) }
+                        setupFirstChars = null
                         SecureMemory.wipe(pinChars)
                         triggerError("Passcodes did not match. Please re-enter.")
                         isConfirmingSetup = false
-                        setupFirstPin = ""
                     }
                 }
             } else {
                 // Unlock Authentication
                 val remaining = attemptLimiter.getRemainingLockoutSeconds()
                 if (remaining > 0) {
+                    SecureMemory.wipe(pinChars)
                     lockoutRemainingSeconds = remaining
                     isProcessing = false
-                    enteredPin = ""
+                    SecureMemory.wipe(pinBuffer)
+                    pinBufferLen = 0
+                    passphraseInput = ""
                     return@launch
                 }
 
-                val pinChars = pin.toCharArray()
-                val result = withContext(Dispatchers.IO) {
-                    containerManager.unlock(pinChars)
+                val result = try {
+                    withContext(Dispatchers.IO) {
+                        val deviceSecret = app.resolveDeviceSecret()
+                        try {
+                            containerManager.unlock(
+                                passcode = pinChars,
+                                keystoreSecret = deviceSecret,
+                                jitterMaxMs = 20
+                            )
+                        } finally {
+                            SecureMemory.wipe(deviceSecret)
+                        }
+                    }
+                } catch (_: KeystoreManager.VaultKeyLostException) {
+                    SecureMemory.wipe(pinChars)
+                    SecureMemory.wipe(pinBuffer)
+                    pinBufferLen = 0
+                    passphraseInput = ""
+                    isVaultKeyLost = true
+                    isProcessing = false
+                    return@launch
                 }
                 SecureMemory.wipe(pinChars)
+                SecureMemory.wipe(pinBuffer)
+                pinBufferLen = 0
+                passphraseInput = ""
 
                 when (result) {
                     is VaultContainerManager.UnlockResult.Success -> {
@@ -474,7 +537,7 @@ fun LockScreen(
             ) {
                 // Signature Aperture / Disguised Alias Hero Indicator
                 ApertureIrisIndicator(
-                    digitsCount = enteredPin.length,
+                    digitsCount = if (usePassphraseKeyboard) passphraseInput.length.coerceAtMost(6) else pinBufferLen,
                     state = apertureState,
                     aliasOption = activeAlias
                 )
@@ -533,8 +596,8 @@ fun LockScreen(
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         OutlinedTextField(
-                            value = enteredPin,
-                            onValueChange = { if (!isProcessing && it.length <= 32) enteredPin = it },
+                            value = passphraseInput,
+                            onValueChange = { if (!isProcessing && it.length <= 32) passphraseInput = it },
                             label = { Text("Passphrase (6+ characters)") },
                             visualTransformation = PasswordVisualTransformation(),
                             singleLine = true,
@@ -545,8 +608,10 @@ fun LockScreen(
                             ),
                             keyboardActions = KeyboardActions(
                                 onDone = {
-                                    if (enteredPin.length >= 6 && !isProcessing) {
-                                        processAttempt(enteredPin)
+                                    if (passphraseInput.length >= 6 && !isProcessing) {
+                                        val chars = passphraseInput.toCharArray()
+                                        passphraseInput = ""
+                                        processAttempt(chars)
                                     }
                                 }
                             ),
@@ -554,8 +619,12 @@ fun LockScreen(
                         )
                         Spacer(modifier = Modifier.height(14.dp))
                         Button(
-                            onClick = { processAttempt(enteredPin) },
-                            enabled = enteredPin.length >= 6 && !isProcessing,
+                            onClick = {
+                                val chars = passphraseInput.toCharArray()
+                                passphraseInput = ""
+                                processAttempt(chars)
+                            },
+                            enabled = passphraseInput.length >= 6 && !isProcessing,
                             shape = ControlShape,
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -574,7 +643,7 @@ fun LockScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         for (i in 0 until 6) {
-                            val isFilled = i < enteredPin.length
+                            val isFilled = i < pinBufferLen
                             val dotColor by animateColorAsState(
                                 targetValue = when {
                                     hasError -> MaterialTheme.colorScheme.error
@@ -605,23 +674,25 @@ fun LockScreen(
 
                     Spacer(modifier = Modifier.height(28.dp))
 
-                    // Modern Keypad with neat, compact delete icon
+                    // Modern Keypad using wipeable CharArray buffer (never creates String per digit)
                     KeypadGrid(
-                        enteredPinLength = enteredPin.length,
+                        enteredPinLength = pinBufferLen,
                         onDigit = { d ->
-                            if (enteredPin.length < 6 && !isProcessing) {
+                            if (pinBufferLen < 6 && !isProcessing) {
                                 haptics.onKeypadPress()
-                                val newPin = enteredPin + d
-                                enteredPin = newPin
-                                if (newPin.length == 6) {
-                                    processAttempt(newPin)
+                                pinBuffer[pinBufferLen] = d
+                                pinBufferLen += 1
+                                if (pinBufferLen == 6) {
+                                    val copy = pinBuffer.copyOf(6)
+                                    processAttempt(copy)
                                 }
                             }
                         },
                         onDelete = {
-                            if (enteredPin.isNotEmpty() && !isProcessing) {
+                            if (pinBufferLen > 0 && !isProcessing) {
                                 haptics.onKeypadPress()
-                                enteredPin = enteredPin.dropLast(1)
+                                pinBufferLen -= 1
+                                pinBuffer[pinBufferLen] = '\u0000'
                             }
                         },
                         onBiometric = if (hasBiometrics) {
@@ -639,7 +710,9 @@ fun LockScreen(
                 Spacer(modifier = Modifier.height(12.dp))
                 TextButton(
                     onClick = {
-                        enteredPin = ""
+                        SecureMemory.wipe(pinBuffer)
+                        pinBufferLen = 0
+                        passphraseInput = ""
                         usePassphraseKeyboard = !usePassphraseKeyboard
                     },
                     enabled = !isProcessing

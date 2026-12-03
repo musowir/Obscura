@@ -297,4 +297,50 @@ class CatalogDatabaseTest {
         assertEquals(listOf("vacation", "receipt"), parsed)
         assertEquals("vacation,receipt", com.obscura.gallery.data.model.EncryptedMedia.serializeTags(parsed))
     }
+
+    @Test
+    fun testSchemaIncludesWrappedFileKeyAndSecureDeletePragma() {
+        val mediaDdl = CatalogDatabase.SCHEMA_CREATE_STATEMENTS.first()
+        assertTrue(mediaDdl.contains("wrapped_file_key BLOB"))
+
+        val sqlLog = mutableListOf<String>()
+        val spyConn = object : DatabaseConnection {
+            override val isOpen = true
+            override fun enableWriteAheadLogging() = true
+            override fun execSQL(sql: String) {
+                sqlLog.add(sql)
+            }
+            override fun insert(table: String, conflictAlgorithm: Int, values: ContentValues) = 1L
+            override fun update(table: String, conflictAlgorithm: Int, values: ContentValues, whereClause: String?, whereArgs: Array<out Any?>?) = 1
+            override fun delete(table: String, whereClause: String?, whereArgs: Array<out Any?>?) = 1
+            override fun query(sql: String, selectionArgs: Array<out Any?>?): Cursor {
+                val handler = java.lang.reflect.InvocationHandler { _, method, _ ->
+                    when (method.name) {
+                        "moveToNext" -> false
+                        "moveToFirst" -> false
+                        else -> null
+                    }
+                }
+                return java.lang.reflect.Proxy.newProxyInstance(
+                    Cursor::class.java.classLoader,
+                    arrayOf(Cursor::class.java),
+                    handler
+                ) as Cursor
+            }
+            override fun close() {}
+        }
+
+        CatalogDatabase.initializeSchema(spyConn)
+        assertTrue(
+            "initializeSchema must enable PRAGMA secure_delete = ON",
+            sqlLog.any { it.contains("PRAGMA secure_delete = ON", ignoreCase = true) }
+        )
+
+        val catalog = CatalogDatabase(spyConn)
+        catalog.flushAndPurgeDeletedPages()
+        assertTrue(
+            "flushAndPurgeDeletedPages must issue VACUUM",
+            sqlLog.any { it.equals("VACUUM;", ignoreCase = true) }
+        )
+    }
 }

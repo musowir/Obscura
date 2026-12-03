@@ -34,9 +34,14 @@ Security is grounded in authenticated cryptography (AES-256-GCM AEAD), Android K
    - If the host Android operating system is rooted, infected with kernel-level malware, or compromised with an active keylogger while the vault is unlocked, the malware can inspect memory buffers or capture input.
 2. **Laboratory-Grade Hardware Attacks on the Secure Element**:
    - Direct physical decapping, differential power analysis, or microscopic probing of the device's TEE/StrongBox silicon are outside the threat model.
-3. **Trivial User Passcodes**:
-   - A user who selects a trivially guessable passcode (e.g., `123456` or `000000`) and surrenders the unlocked physical device can be compromised by brute force.
-4. **Screen Recording by a Rooted Supervisor**:
+3. **Coerced Biometric Unlock**:
+   - Biometric unlock always targets the primary vault (with primary role verification) and must be disabled in Settings if you rely on plausible deniability under forced biometric unlock.
+4. **Brief Video Capture Window (`cam_tmp`)**:
+   - Recorded private videos stage temporarily in app-private `noBackupFilesDir/cam_tmp` while `MediaRecorder` finalizes before streaming into `StreamingContainerV2`. Startup and vault-lock sweeps remove any leftover files after an abrupt crash or kill.
+5. **Android OS Disguise & Sensor Visibility**:
+   - Launcher aliases change the home-screen icon and label plus unlock UI branding, but Android System Settings -> Apps still exposes the installed package entry.
+   - Break-in camera capture triggers Android's system camera privacy indicator dot during capture.
+6. **Screen Recording by a Rooted Supervisor**:
    - While `FLAG_SECURE` blocks standard user-space screen capture tools, root supervisors or customized malicious OS builds can hook the SurfaceFlinger compositor directly.
 
 ---

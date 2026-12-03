@@ -1,6 +1,12 @@
 package com.obscura.gallery.ui.screens.security
 
+import android.content.ClipData
+import android.content.ClipDescription
+import android.content.ClipboardManager
+import android.content.Context
 import android.net.Uri
+import android.os.Build
+import android.os.PersistableBundle
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -58,6 +64,7 @@ import com.obscura.gallery.crypto.SecureMemory
 import com.obscura.gallery.data.model.VaultSession
 import com.obscura.gallery.ui.designsystem.ControlShape
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.security.SecureRandom
@@ -229,9 +236,26 @@ fun BackupRestoreScreen(
                                     Spacer(modifier = Modifier.height(8.dp))
                                     OutlinedButton(
                                         onClick = {
-                                            clipboard.setText(AnnotatedString(pendingRecoveryKey!!))
+                                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                            val clip = ClipData.newPlainText("Recovery key", pendingRecoveryKey!!)
+                                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                                clip.description.extras = PersistableBundle().apply {
+                                                    putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
+                                                }
+                                            }
+                                            if (cm != null) {
+                                                cm.setPrimaryClip(clip)
+                                            } else {
+                                                clipboard.setText(AnnotatedString(pendingRecoveryKey!!))
+                                            }
                                             scope.launch {
-                                                snackbarHostState.showSnackbar("Recovery key copied")
+                                                snackbarHostState.showSnackbar("Copied as sensitive clipboard item (clears in 45s)")
+                                                delay(45_000L)
+                                                if (cm != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                                                    cm.clearPrimaryClip()
+                                                } else {
+                                                    clipboard.setText(AnnotatedString(""))
+                                                }
                                             }
                                         }
                                     ) {
@@ -383,22 +407,37 @@ fun BackupRestoreScreen(
                                         val primaryDir = app.containerManager.getVaultDir(isPrimary = true)
                                         val inputStream = context.contentResolver.openInputStream(uri)
                                             ?: throw IllegalStateException("Cannot read selected backup file")
-                                        val vmk = inputStream.use { ins ->
-                                            VaultBackupManager.restoreEncryptedBackup(
-                                                backupIn = ins,
-                                                recoveryKeyFormatted = restoreKeyInput,
-                                                targetVaultDir = primaryDir,
-                                                newPasscode = pinChars
-                                            )
+                                        val deviceSecret = app.resolveDeviceSecret()
+                                        val calibratedParams = app.resolveArgon2Params()
+                                        try {
+                                            val vmk = inputStream.use { ins ->
+                                                VaultBackupManager.restoreEncryptedBackup(
+                                                    backupIn = ins,
+                                                    recoveryKeyFormatted = restoreKeyInput,
+                                                    targetVaultDir = primaryDir,
+                                                    newPasscode = pinChars,
+                                                    keystoreSecret = deviceSecret,
+                                                    params = calibratedParams
+                                                )
+                                            }
+                                            // Ensure decoy container exists too so disk layout stays indistinguishable
+                                            if (!app.containerManager.isInitialized()) {
+                                                val randomDecoy = ByteArray(16).apply { SecureRandom().nextBytes(this) }
+                                                    .joinToString("") { "%02x".format(it) }.toCharArray()
+                                                try {
+                                                    app.containerManager.configureDecoyPasscode(
+                                                        newDecoyPasscode = randomDecoy,
+                                                        keystoreSecret = deviceSecret,
+                                                        params = calibratedParams
+                                                    )
+                                                } finally {
+                                                    SecureMemory.wipe(randomDecoy)
+                                                }
+                                            }
+                                            vmk
+                                        } finally {
+                                            SecureMemory.wipe(deviceSecret)
                                         }
-                                        // Ensure decoy container exists too so disk layout stays indistinguishable
-                                        if (!app.containerManager.isInitialized()) {
-                                            val randomDecoy = ByteArray(16).apply { SecureRandom().nextBytes(this) }
-                                                .joinToString("") { "%02x".format(it) }.toCharArray()
-                                            app.containerManager.configureDecoyPasscode(randomDecoy, params = Argon2KeyDerivation.DEFAULT_PARAMS)
-                                            SecureMemory.wipe(randomDecoy)
-                                        }
-                                        vmk
                                     }
                                     VaultSession.unlock(restoredVmk, isDecoy = false)
                                     app.repository.loadCatalog(isDecoy = false)

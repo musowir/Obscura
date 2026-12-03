@@ -28,8 +28,11 @@ jobs:
           chmod +x tools/leak_audit.sh
           chmod +x tools/test_leak_audit.sh
 
-      - name: Run Unit Tests
-        run: ./gradlew testDebugUnitTest --no-daemon
+      - name: Run Unit Tests & Compile Instrumentation Tests
+        run: ./gradlew testDebugUnitTest compileDebugAndroidTestKotlin --no-daemon
+
+      - name: Run Android Lint
+        run: ./gradlew lintDebug --no-daemon
 
       - name: Assemble Debug and Release APKs
         run: ./gradlew assembleDebug assembleRelease --no-daemon

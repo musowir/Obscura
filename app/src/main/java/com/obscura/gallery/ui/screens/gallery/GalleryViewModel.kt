@@ -7,6 +7,8 @@ import android.os.ParcelFileDescriptor
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.obscura.gallery.ObscuraApp
+import com.obscura.gallery.core.session.ExemptionType
+import com.obscura.gallery.core.session.VaultSessionManager
 import com.obscura.gallery.data.model.Album
 import com.obscura.gallery.data.model.EncryptedMedia
 import com.obscura.gallery.data.model.VaultSession
@@ -76,6 +78,9 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
 
     private val _isImporting = MutableStateFlow(false)
     val isImporting: StateFlow<Boolean> = _isImporting.asStateFlow()
+
+    private val _importProgress = MutableStateFlow<Pair<Int, Int>?>(null)
+    val importProgress: StateFlow<Pair<Int, Int>?> = _importProgress.asStateFlow()
 
     private val _importMessage = MutableStateFlow<String?>(null)
     val importMessage: StateFlow<String?> = _importMessage.asStateFlow()
@@ -185,22 +190,25 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
         uris: List<Uri>,
         albumId: String = EncryptedMedia.DEFAULT_ALBUM_ID
     ) {
-        viewModelScope.launch {
+        // Launch on application scope with exemption token so background switches don't drop in-flight imports (S-10)
+        app.appScope.launch {
             _isImporting.value = true
+            _importProgress.value = 0 to uris.size
             var importedCount = 0
             val errors = mutableListOf<String>()
             val successfullyImportedUris = mutableListOf<Uri>()
 
             DebugLogger.i("GalleryVM", "importUris started: received ${uris.size} URIs to import")
 
-            // Keep exemption active throughout the entire import and encryption pipeline
             VaultSession.isPickerActive = true
+            val exemption = VaultSessionManager.acquireExemption(ExemptionType.SYSTEM_PICKER)
 
             try {
                 val contentResolver = context.contentResolver
 
                 withContext(Dispatchers.IO) {
                     for ((index, uri) in uris.withIndex()) {
+                        _importProgress.value = (index + 1) to uris.size
                         DebugLogger.d("GalleryVM", "Processing URI #${index + 1}/${uris.size}: $uri (scheme=${uri.scheme}, authority=${uri.authority})")
                         try {
                             val mimeType = try {
@@ -263,7 +271,9 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
                     }
                 }
             } finally {
+                exemption.release()
                 _isImporting.value = false
+                _importProgress.value = null
                 VaultSession.isPickerActive = false
                 VaultSession.updateInteraction()
                 DebugLogger.i("GalleryVM", "importUris finished: total imported=$importedCount, total failed=${errors.size}")

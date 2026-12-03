@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.util.Base64
 import android.util.LruCache
 import com.obscura.gallery.ObscuraApp
 import com.obscura.gallery.core.crypto.EncryptedMediaDataSource
@@ -101,6 +102,7 @@ class VaultRepository(private val context: Context) {
     val recoveryRequired: StateFlow<String?> = _recoveryRequired.asStateFlow()
 
     private val perFileKeys = ConcurrentHashMap<String, ByteArray>()
+    private val mediaWrappedKeys = ConcurrentHashMap<String, ByteArray>()
 
     init {
         VaultSessionManager.registerMemoryCleaner {
@@ -166,9 +168,14 @@ class VaultRepository(private val context: Context) {
             val expiredTombstones = catalogDb?.getExpiredTombstones(thirtyDaysAgo) ?: emptyList()
             for ((expId, expBlobId) in expiredTombstones) {
                 DebugLogger.i("VaultRepo", "Auto-purging expired 30-day tombstone: id=$expId, blob=$expBlobId")
+                perFileKeys.remove(expId)?.let { SecureMemory.wipe(it) }
+                mediaWrappedKeys.remove(expId)
                 blobStore.cryptoErase(expBlobId, null)
                 catalogDb?.permanentlyDeleteMedia(expId)
                 thumbnailCache.remove(expId)
+            }
+            if (expiredTombstones.isNotEmpty()) {
+                catalogDb?.flushAndPurgeDeletedPages()
             }
 
             val albumMap = catalogDb?.getMediaAlbumMap() ?: emptyMap()
@@ -177,6 +184,7 @@ class VaultRepository(private val context: Context) {
             DebugLogger.i("VaultRepo", "Loaded ${records.size} active media and ${deletedRecords.size} deleted records")
 
             val dbMediaList = records.map { record ->
+                record.wrappedFileKey?.let { mediaWrappedKeys[record.id] = it }
                 EncryptedMedia(
                     id = record.id,
                     blobFileName = record.blobId,
@@ -192,11 +200,13 @@ class VaultRepository(private val context: Context) {
                     deletedAt = null,
                     durationMs = record.durationMs,
                     tags = EncryptedMedia.parseTags(record.tags),
-                    notes = record.notes
+                    notes = record.notes,
+                    wrappedFileKeyBase64 = record.wrappedFileKey?.let { Base64.encodeToString(it, Base64.NO_WRAP) }
                 )
             }
 
             val dbDeletedList = deletedRecords.map { record ->
+                record.wrappedFileKey?.let { mediaWrappedKeys[record.id] = it }
                 EncryptedMedia(
                     id = record.id,
                     blobFileName = record.blobId,
@@ -212,7 +222,8 @@ class VaultRepository(private val context: Context) {
                     deletedAt = record.deletedAt ?: System.currentTimeMillis(),
                     durationMs = record.durationMs,
                     tags = EncryptedMedia.parseTags(record.tags),
-                    notes = record.notes
+                    notes = record.notes,
+                    wrappedFileKeyBase64 = record.wrappedFileKey?.let { Base64.encodeToString(it, Base64.NO_WRAP) }
                 )
             }
 
@@ -222,6 +233,13 @@ class VaultRepository(private val context: Context) {
                 val backup = loadCatalogJsonBackup()
                 val activeBackup = backup.filter { it.deletedAt == null }
                 val deletedBackup = backup.filter { it.deletedAt != null }
+                backup.forEach { item ->
+                    item.wrappedFileKeyBase64?.let { b64 ->
+                        try {
+                            mediaWrappedKeys[item.id] = Base64.decode(b64, Base64.NO_WRAP)
+                        } catch (_: Exception) {}
+                    }
+                }
                 if (backup.isNotEmpty() && catalogDb != null) {
                     DebugLogger.i("VaultRepo", "Syncing ${backup.size} items from backup JSON into catalogDb")
                     for (item in backup) {
@@ -241,7 +259,8 @@ class VaultRepository(private val context: Context) {
                                     isFavorite = item.isFavorite,
                                     deletedAt = item.deletedAt,
                                     tags = EncryptedMedia.serializeTags(item.tags),
-                                    notes = item.notes
+                                    notes = item.notes,
+                                    wrappedFileKey = mediaWrappedKeys[item.id]
                                 )
                             )
                             if (item.albumId != EncryptedMedia.DEFAULT_ALBUM_ID && item.albumId != EncryptedMedia.TRASH_ALBUM_ID) {
@@ -488,15 +507,44 @@ class VaultRepository(private val context: Context) {
     }
 
     /**
-     * Derives or allocates a per-file 256-bit key for [mediaId].
+     * Generates a fresh random 256-bit per-file key and wraps it under the VMK blob-wrap key (S-03),
+     * or unwraps the persisted per-file key from the catalog (with legacy HKDF fallback for pre-v2.1 items).
      */
     private fun acquireFileKey(mediaId: String, allowGenerateIfMissing: Boolean): ByteArray? {
         val material = VaultSessionManager.keyMaterial
-        return if (material != null && material.isAlive) {
-            material.withBlobWrapKey { wrapKey ->
+        if (material != null && material.isAlive) {
+            val wrappedBytes = mediaWrappedKeys[mediaId]
+            if (wrappedBytes != null) {
+                return try {
+                    material.withBlobWrapKey { wrapKey ->
+                        KeyHierarchy.unwrapFileKey(
+                            wrapKey,
+                            KeyHierarchy.WrappedFileKey.fromByteArray(wrappedBytes),
+                            mediaId
+                        )
+                    }
+                } catch (e: Exception) {
+                    DebugLogger.e("VaultRepo", "Failed unwrapping per-file key for mediaId=$mediaId", e)
+                    null
+                }
+            }
+
+            if (allowGenerateIfMissing) {
+                val freshKey = KeyHierarchy.generateFileKey()
+                val wrapped = material.withBlobWrapKey { wrapKey ->
+                    KeyHierarchy.wrapFileKey(wrapKey, freshKey, mediaId)
+                }
+                mediaWrappedKeys[mediaId] = wrapped.toByteArray()
+                return freshKey
+            }
+
+            // Legacy migration fallback for items stored before per-file random key wrapping
+            return material.withBlobWrapKey { wrapKey ->
                 KeyHierarchy.deriveFileKey(wrapKey, mediaId)
             }
-        } else if (allowGenerateIfMissing) {
+        }
+
+        return if (allowGenerateIfMissing) {
             KeyHierarchy.generateFileKey().also { perFileKeys[mediaId] = it }
         } else {
             perFileKeys[mediaId]
@@ -569,12 +617,18 @@ class VaultRepository(private val context: Context) {
                 fileKey = fileKey,
                 mediaId = mediaId
             )
+        } catch (t: Throwable) {
+            mediaWrappedKeys.remove(mediaId)
+            blobStore.cryptoErase(blobId, null)
+            thumbnailCache.remove(mediaId)
+            throw t
         } finally {
             releaseTemporaryKey(fileKey)
             SecureMemory.wipe(rawImageBytes)
         }
 
         val now = System.currentTimeMillis()
+        val wrappedBase64 = mediaWrappedKeys[mediaId]?.let { Base64.encodeToString(it, Base64.NO_WRAP) }
         val item = EncryptedMedia(
             id = mediaId,
             blobFileName = blobId,
@@ -586,7 +640,8 @@ class VaultRepository(private val context: Context) {
             mimeType = originalMimeType,
             albumId = albumId,
             isDecoy = isDecoy,
-            durationMs = 0L
+            durationMs = 0L,
+            wrappedFileKeyBase64 = wrappedBase64
         )
 
         persistImportedMedia(item, thumbBitmap)
@@ -729,6 +784,7 @@ class VaultRepository(private val context: Context) {
         }
 
         val now = System.currentTimeMillis()
+        val wrappedBase64 = mediaWrappedKeys[mediaId]?.let { Base64.encodeToString(it, Base64.NO_WRAP) }
         val item = EncryptedMedia(
             id = mediaId,
             blobFileName = blobId,
@@ -740,7 +796,8 @@ class VaultRepository(private val context: Context) {
             mimeType = mimeType,
             albumId = albumId,
             isDecoy = isDecoy,
-            durationMs = durationMs
+            durationMs = durationMs,
+            wrappedFileKeyBase64 = wrappedBase64
         )
 
         persistImportedMedia(item, scaledThumb)
@@ -748,6 +805,9 @@ class VaultRepository(private val context: Context) {
     }
 
     private fun persistImportedMedia(item: EncryptedMedia, thumbBitmap: Bitmap) {
+        val wrappedBytes = mediaWrappedKeys[item.id] ?: item.wrappedFileKeyBase64?.let {
+            try { Base64.decode(it, Base64.NO_WRAP) } catch (_: Exception) { null }
+        }
         try {
             catalogDb?.insertMedia(
                 MediaRecord(
@@ -764,7 +824,8 @@ class VaultRepository(private val context: Context) {
                     isFavorite = item.isFavorite,
                     deletedAt = item.deletedAt,
                     tags = EncryptedMedia.serializeTags(item.tags),
-                    notes = item.notes
+                    notes = item.notes,
+                    wrappedFileKey = wrappedBytes
                 )
             )
 
@@ -1006,14 +1067,16 @@ class VaultRepository(private val context: Context) {
     }
 
     /**
-     * Crypto-erases media blob and destroys per-file encryption key record.
+     * Crypto-erases media blob and permanently destroys the wrapped per-file encryption key record (S-03).
      */
     suspend fun permanentlyDeleteMedia(media: EncryptedMedia) = withContext(Dispatchers.IO) {
         val key = perFileKeys.remove(media.id)
+        mediaWrappedKeys.remove(media.id)
         blobStore.cryptoErase(media.blobFileName, key)
 
         try {
             catalogDb?.permanentlyDeleteMedia(media.id)
+            catalogDb?.flushAndPurgeDeletedPages()
         } catch (e: Exception) {
             DebugLogger.e("VaultRepo", "Failed to delete media from catalogDb", e)
         }
@@ -1037,12 +1100,16 @@ class VaultRepository(private val context: Context) {
         val toErase = _recentlyDeletedList.value
         for (item in toErase) {
             val key = perFileKeys.remove(item.id)
+            mediaWrappedKeys.remove(item.id)
             blobStore.cryptoErase(item.blobFileName, key)
             try {
                 catalogDb?.permanentlyDeleteMedia(item.id)
             } catch (_: Exception) {}
             thumbnailCache.remove(item.id)
         }
+        try {
+            catalogDb?.flushAndPurgeDeletedPages()
+        } catch (_: Exception) {}
         _recentlyDeletedList.value = emptyList()
         persistJsonSnapshots()
         refreshAlbumCounts()
@@ -1179,7 +1246,14 @@ class VaultRepository(private val context: Context) {
 
         val targetId = if (replaceOriginal) original.id else UUID.randomUUID().toString()
         val newBlobId = UUID.randomUUID().toString().replace("-", "")
+        if (replaceOriginal) {
+            // Rotate to a fresh random per-file key when replacing blob so superseded blob cannot decrypt (S-03)
+            mediaWrappedKeys.remove(targetId)
+            perFileKeys.remove(targetId)?.let { SecureMemory.wipe(it) }
+        }
         val fileKey = acquireFileKey(targetId, allowGenerateIfMissing = true) ?: return@withContext null
+        val wrappedBytes = mediaWrappedKeys[targetId]
+        val wrappedBase64 = wrappedBytes?.let { Base64.encodeToString(it, Base64.NO_WRAP) }
 
         try {
             blobStore.writeBlob(
@@ -1202,7 +1276,8 @@ class VaultRepository(private val context: Context) {
                 width = width,
                 height = height,
                 sizeBytes = writtenSize,
-                mimeType = "image/jpeg"
+                mimeType = "image/jpeg",
+                wrappedFileKeyBase64 = wrappedBase64
             )
             try {
                 catalogDb?.insertMedia(
@@ -1220,7 +1295,8 @@ class VaultRepository(private val context: Context) {
                         isFavorite = updated.isFavorite,
                         deletedAt = null,
                         tags = EncryptedMedia.serializeTags(updated.tags),
-                        notes = updated.notes
+                        notes = updated.notes,
+                        wrappedFileKey = wrappedBytes
                     )
                 )
                 val thumbBaos = ByteArrayOutputStream()
@@ -1255,7 +1331,8 @@ class VaultRepository(private val context: Context) {
                 isDecoy = isDecoy,
                 durationMs = 0L,
                 tags = original.tags,
-                notes = original.notes
+                notes = original.notes,
+                wrappedFileKeyBase64 = wrappedBase64
             )
             persistImportedMedia(copyItem, thumbBitmap)
             return@withContext copyItem
@@ -1272,6 +1349,7 @@ class VaultRepository(private val context: Context) {
             ?: return@withContext Result.failure(IllegalStateException("Vault is locked"))
         val vmk = material.withVmk { it.clone() }
         try {
+            catalogDb?.checkpointWal()
             val out = context.contentResolver.openOutputStream(destinationUri)
                 ?: return@withContext Result.failure(IllegalStateException("Cannot write backup destination"))
             val count = out.use { stream ->
@@ -1331,12 +1409,89 @@ class VaultRepository(private val context: Context) {
         }
     }
 
+    /**
+     * Populates the decoy workspace with realistic non-sensitive encrypted placeholder notes/cards
+     * so inspecting a decoy session does not reveal an abnormally empty container.
+     * Strictly gated on active decoy mode; never executes in primary mode.
+     */
+    suspend fun seedNeutralDecoySamples(): Int = withContext(Dispatchers.IO) {
+        if (!VaultSession.isDecoyMode.value) return@withContext 0
+        val notesAlbum = createAlbum("Receipts & Notes")
+        val samples = listOf(
+            "Hardware Store\nItems: Wall Anchors, Tape\nTotal: $18.40" to listOf("receipt", "errands"),
+            "Parking Garage\nLevel P2 · Bay 14\nExit near North Lift" to listOf("parking", "note")
+        )
+        var added = 0
+        for ((caption, tags) in samples) {
+            val bmp = Bitmap.createBitmap(720, 960, Bitmap.Config.ARGB_8888).apply {
+                val canvas = android.graphics.Canvas(this)
+                canvas.drawColor(android.graphics.Color.parseColor("#1D2220"))
+                val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                    color = android.graphics.Color.parseColor("#E0E3E1")
+                    textSize = 34f
+                }
+                var y = 180f
+                caption.lines().forEach { line ->
+                    canvas.drawText(line, 64f, y, paint)
+                    y += 58f
+                }
+            }
+            val baos = ByteArrayOutputStream()
+            bmp.compress(Bitmap.CompressFormat.JPEG, 88, baos)
+            bmp.recycle()
+            val bytes = baos.toByteArray()
+            val item = ByteArrayInputStream(bytes).use { ins ->
+                importImage(ins, "image/jpeg", notesAlbum.id)
+            }
+            SecureMemory.wipe(bytes)
+            if (item != null) {
+                updateMediaAnnotation(item.id, caption.replace("\n", " · "), tags)
+                added++
+            }
+        }
+        added
+    }
+
+    fun sweepCameraTempDir() {
+        try {
+            val dir = File(context.noBackupFilesDir, "cam_tmp")
+            if (dir.exists()) {
+                dir.listFiles()?.forEach { f ->
+                    if (f.isFile) {
+                        f.delete()
+                    }
+                }
+            }
+        } catch (_: Exception) {}
+    }
+
+    /**
+     * Decodes a memory-bounded display bitmap (up to [maxDimension]px on long side) using streaming
+     * decryption for bounds probing and downsampled decode so large photos never OOM (S-06).
+     */
+    suspend fun decodeDisplayBitmap(media: EncryptedMedia, maxDimension: Int = 2048): Bitmap? =
+        withContext(Dispatchers.IO) {
+            val payload = getFullMedia(media) ?: return@withContext null
+            try {
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeByteArray(payload.fullImageBytes, 0, payload.fullImageBytes.size, bounds)
+                val sampleSize = calculateInSampleSize(bounds, maxDimension, maxDimension)
+                com.obscura.gallery.util.ImageOrientationUtil.decodeOrientedBitmap(
+                    payload.fullImageBytes,
+                    sampleSize = sampleSize
+                )
+            } finally {
+                SecureMemory.wipe(payload.fullImageBytes)
+            }
+        }
+
     fun purgeMemoryCache() {
         thumbnailCache.evictAll()
         for ((_, key) in perFileKeys) {
             SecureMemory.wipe(key)
         }
         perFileKeys.clear()
+        mediaWrappedKeys.clear()
         _mediaList.value = emptyList()
         _recentlyDeletedList.value = emptyList()
         _albums.value = emptyList()

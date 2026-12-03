@@ -131,6 +131,7 @@ fun GalleryScreen(
     val selectedMediaIds by viewModel.selectedMediaIds.collectAsState()
     val isSelectionMode by viewModel.isSelectionMode.collectAsState()
     val isImporting by viewModel.isImporting.collectAsState()
+    val importProgress by viewModel.importProgress.collectAsState()
     val importMessage by viewModel.importMessage.collectAsState()
 
     val snackbarHostState = remember { SnackbarHostState() }
@@ -416,14 +417,16 @@ fun GalleryScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.Center
                     ) {
-                        CircularProgressIndicator(
-                            color = MaterialTheme.colorScheme.primary,
-                            strokeWidth = 2.dp,
-                            modifier = Modifier.size(16.dp)
+                        com.obscura.gallery.ui.components.ApertureSpinner(
+                            size = 18.dp,
+                            tint = MaterialTheme.colorScheme.primary
                         )
                         Spacer(modifier = Modifier.width(10.dp))
+                        val progressText = importProgress?.let { (done, total) ->
+                            if (total > 1) "Encrypting $done of $total into private storage..." else "Encrypting into private storage..."
+                        } ?: "Encrypting into private storage..."
                         Text(
-                            text = "Encrypting into private storage...",
+                            text = progressText,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurface
                         )

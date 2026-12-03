@@ -39,12 +39,16 @@ class VaultBackupManagerTest {
         val mediaId = "media-test-001"
         val blobId = "aabbccddeeff00112233445566778899"
         val subkeys = KeyHierarchy.deriveSubkeys(vmk)
-        val fileKey = KeyHierarchy.deriveFileKey(subkeys.blobWrapKey, mediaId)
+        val fileKey = KeyHierarchy.generateFileKey()
+        val wrappedKey = KeyHierarchy.wrapFileKey(subkeys.blobWrapKey, fileKey, mediaId)
         val plainMedia = "OBSCURA_SECRET_MEDIA_BYTES_123456".toByteArray()
 
         val blobStore = BlobStore(File(primaryDir, VaultContainerManager.BLOBS_DIR_NAME))
         blobStore.writeBlob(blobId, ByteArrayInputStream(plainMedia), fileKey, mediaId)
         File(primaryDir, "catalog.json").writeText("""[{"id":"$mediaId","blobFileName":"$blobId"}]""")
+        val dbFile = File(File(primaryDir, VaultContainerManager.DB_DIR_NAME), "catalog.db")
+        dbFile.parentFile?.mkdirs()
+        dbFile.writeBytes("SIMULATED_SQLCIPHER_BYTES".toByteArray())
 
         val recoveryKey = VaultBackupManager.generateRecoveryKeyDisplay()
         val backupOut = ByteArrayOutputStream()
@@ -52,30 +56,38 @@ class VaultBackupManagerTest {
         assertEquals(1, archivedCount)
 
         val backupBytes = backupOut.toByteArray()
+        assertFalse(
+            "Backup file must not carry plaintext OBSB fingerprint magic at offset 0",
+            backupBytes.copyOfRange(0, 4).contentEquals("OBSB".toByteArray())
+        )
         val backupText = String(backupBytes, Charsets.ISO_8859_1)
         assertFalse("Backup must not expose catalog JSON in plaintext", backupText.contains(mediaId))
         assertFalse("Backup must not expose media bytes in plaintext", backupText.contains("OBSCURA_SECRET_MEDIA_BYTES"))
 
-        // Restore into clean target vault directory with a brand-new passcode
+        // Restore into clean target vault directory with a brand-new passcode and device secret
         val restoreRoot = tempFolder.newFolder("restored_vaults")
         val restoredManager = VaultContainerManager(restoreRoot)
         val restoredPrimaryDir = restoredManager.getVaultDir(isPrimary = true)
         val newPin = "739150".toCharArray()
+        val restoredDeviceSecret = ByteArray(32) { (it + 7).toByte() }
 
         val restoredVmk = VaultBackupManager.restoreEncryptedBackup(
             backupIn = ByteArrayInputStream(backupBytes),
             recoveryKeyFormatted = recoveryKey,
             targetVaultDir = restoredPrimaryDir,
-            newPasscode = newPin
+            newPasscode = newPin,
+            keystoreSecret = restoredDeviceSecret,
+            params = fastParams
         )
 
         assertArrayEquals(vmk, restoredVmk)
         assertTrue(File(restoredPrimaryDir, "catalog.json").readText().contains(mediaId))
+        assertTrue(File(File(restoredPrimaryDir, VaultContainerManager.DB_DIR_NAME), "catalog.db").exists())
 
-        // Unlock restored vault using new passcode and decrypt blob
-        val reUnlock = restoredManager.unlock(newPin) as VaultContainerManager.UnlockResult.Success
+        // Unlock restored vault using new passcode + device secret and unwrap per-file key
+        val reUnlock = restoredManager.unlock(newPin, keystoreSecret = restoredDeviceSecret) as VaultContainerManager.UnlockResult.Success
         val reSubkeys = KeyHierarchy.deriveSubkeys(reUnlock.vmk)
-        val reFileKey = KeyHierarchy.deriveFileKey(reSubkeys.blobWrapKey, mediaId)
+        val reFileKey = KeyHierarchy.unwrapFileKey(reSubkeys.blobWrapKey, wrappedKey, mediaId)
         val restoredStore = BlobStore(File(restoredPrimaryDir, VaultContainerManager.BLOBS_DIR_NAME))
         val decrypted = restoredStore.openDecryptingStream(blobId, reFileKey, mediaId).readBytes()
         assertArrayEquals(plainMedia, decrypted.copyOfRange(0, plainMedia.size))

@@ -68,4 +68,14 @@ class PasscodePolicyTest {
         assertTrue("12+ mixed symbols should be very strong", veryStrong.isValid)
         assertEquals(PasscodePolicy.Strength.VERY_STRONG, veryStrong.strength)
     }
+
+    @Test
+    fun testCommonPinsAndYearPatternsRejected() {
+        val weakNumeric = listOf("696969", "147258", "258369", "199805", "241995", "111222")
+        for (pin in weakNumeric) {
+            val result = PasscodePolicy.validate(pin.toCharArray())
+            assertFalse("Weak or year-pattern PIN '$pin' must be rejected", result.isValid)
+            assertEquals(PasscodePolicy.Strength.REJECTED, result.strength)
+        }
+    }
 }

@@ -68,4 +68,20 @@ class KeystoreManagerTest {
         assertTrue(markdown.contains("BIOMETRIC_SUCCESS"))
         assertTrue(markdown.contains("Fallback AES-256 key generated in Trusted Execution Environment"))
     }
+
+    @Test
+    fun testPrimaryBiometricPayloadRoleVerification() {
+        val manager = KeystoreManager()
+        val validPayload = ByteArray(33).apply {
+            this[32] = 0x01
+        }
+        val legacyUnbound = ByteArray(32)
+        val tamperedRole = ByteArray(33).apply {
+            this[32] = 0x02
+        }
+
+        assertTrue(manager.isValidPrimaryBiometricPayload(validPayload))
+        assertFalse(manager.isValidPrimaryBiometricPayload(legacyUnbound))
+        assertFalse(manager.isValidPrimaryBiometricPayload(tamperedRole))
+    }
 }

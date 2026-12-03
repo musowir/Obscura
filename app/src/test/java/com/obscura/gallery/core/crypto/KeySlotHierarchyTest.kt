@@ -305,4 +305,57 @@ class KeySlotHierarchyTest {
             // Expected
         }
     }
+
+    @Test
+    fun testCopiedHeaderCannotOpenWithoutOriginatingDeviceSecret() {
+        val manager = VaultContainerManager(testBaseDir)
+        val deviceSecretA = ByteArray(32) { (it + 1).toByte() }
+        val deviceSecretB = ByteArray(32) { (it + 99).toByte() }
+        val pin = "739104".toCharArray()
+        val decoyPin = "849261".toCharArray()
+
+        manager.initializeVaults(
+            primaryPasscode = pin,
+            decoyPasscode = decoyPin,
+            keystoreSecret = deviceSecretA,
+            params = fastParams
+        )
+
+        val valid = manager.unlock(pin, keystoreSecret = deviceSecretA)
+        assertTrue("Unlock with originating device secret should succeed", valid is VaultContainerManager.UnlockResult.Success)
+
+        val withoutSecret = manager.unlock(pin, keystoreSecret = null)
+        assertTrue("Header must reject correct PIN without device secret", withoutSecret is VaultContainerManager.UnlockResult.Failure)
+
+        val wrongDevice = manager.unlock(pin, keystoreSecret = deviceSecretB)
+        assertTrue("Header must reject correct PIN on another device", wrongDevice is VaultContainerManager.UnlockResult.Failure)
+    }
+
+    @Test
+    fun testCorruptHeaderRecoversFromVerifiedBackupCopy() {
+        val manager = VaultContainerManager(testBaseDir)
+        val deviceSecret = ByteArray(32) { (it * 3).toByte() }
+        val pin = "739104".toCharArray()
+        val decoyPin = "849261".toCharArray()
+
+        manager.initializeVaults(
+            primaryPasscode = pin,
+            decoyPasscode = decoyPin,
+            keystoreSecret = deviceSecret,
+            params = fastParams
+        )
+
+        val primaryDir = manager.getVaultDir(isPrimary = true)
+        val headerFile = File(primaryDir, VaultContainerManager.HEADER_FILE_NAME)
+        val backupFile = File(primaryDir, VaultContainerManager.HEADER_BACKUP_FILE_NAME)
+        assertTrue("Verified header.bak must exist after writeHeader", backupFile.exists())
+
+        // Simulate crash/truncation corrupting primary header.bin
+        headerFile.writeBytes(byteArrayOf(0x00, 0x01, 0x02))
+
+        val recovered = manager.unlock(pin, keystoreSecret = deviceSecret)
+        assertTrue("Corrupt header.bin must recover automatically from header.bak", recovered is VaultContainerManager.UnlockResult.Success)
+        val repairedHeader = manager.readHeader(primaryDir)
+        assertNotNull("Primary header.bin must be repaired after fallback recovery", repairedHeader)
+    }
 }

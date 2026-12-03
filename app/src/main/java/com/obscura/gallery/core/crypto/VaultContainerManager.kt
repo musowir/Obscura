@@ -20,6 +20,7 @@ class VaultContainerManager(private val baseVaultsDir: File) {
         const val VAULT_PRIMARY_DIR = "vault_0"
         const val VAULT_DECOY_DIR = "vault_1"
         const val HEADER_FILE_NAME = "header.bin"
+        const val HEADER_BACKUP_FILE_NAME = "header.bak"
         const val BLOBS_DIR_NAME = "blobs"
         const val DB_DIR_NAME = "db"
     }
@@ -101,78 +102,138 @@ class VaultContainerManager(private val baseVaultsDir: File) {
 
     /**
      * Attempts to unlock either the primary or decoy vault using the supplied credentials.
-     * Evaluates active slots without disclosing whether an attempt is hitting the primary or decoy.
+     * Always evaluates both vaults regardless of which matches first (constant-cost S-05)
+     * so unlock latency does not reveal whether primary, decoy, or invalid credentials were used.
      */
     fun unlock(
         passcode: CharArray,
-        keystoreSecret: ByteArray? = null
+        keystoreSecret: ByteArray? = null,
+        jitterMaxMs: Int = 0
     ): UnlockResult {
         val primaryDir = File(baseVaultsDir, VAULT_PRIMARY_DIR)
         val decoyDir = File(baseVaultsDir, VAULT_DECOY_DIR)
 
-        // Attempt Primary Vault first
-        if (primaryDir.exists()) {
-            val primaryHeader = readHeader(primaryDir)
-            if (primaryHeader != null) {
-                try {
-                    val (slotId, vmk) = primaryHeader.unwrapAny(passcode, keystoreSecret)
-                    return UnlockResult.Success(
-                        vaultDirName = VAULT_PRIMARY_DIR,
-                        isPrimary = true,
-                        slotId = slotId,
-                        vmk = vmk
-                    )
-                } catch (_: AEADBadTagException) {
-                    // Passcode did not match primary vault
-                }
+        var primaryMatch: UnlockResult.Success? = null
+        var decoyMatch: UnlockResult.Success? = null
+
+        val primaryHeader = if (primaryDir.exists()) readHeader(primaryDir) else null
+        if (primaryHeader != null) {
+            try {
+                val (slotId, vmk) = primaryHeader.unwrapAny(passcode, keystoreSecret)
+                primaryMatch = UnlockResult.Success(
+                    vaultDirName = VAULT_PRIMARY_DIR,
+                    isPrimary = true,
+                    slotId = slotId,
+                    vmk = vmk
+                )
+            } catch (_: AEADBadTagException) {
+                // Passcode did not match primary vault
             }
         }
 
-        // Attempt Decoy Vault
-        if (decoyDir.exists()) {
-            val decoyHeader = readHeader(decoyDir)
-            if (decoyHeader != null) {
-                try {
-                    val (slotId, vmk) = decoyHeader.unwrapAny(passcode, keystoreSecret)
-                    return UnlockResult.Success(
-                        vaultDirName = VAULT_DECOY_DIR,
-                        isPrimary = false,
-                        slotId = slotId,
-                        vmk = vmk
-                    )
-                } catch (_: AEADBadTagException) {
-                    // Passcode did not match decoy vault
-                }
+        val decoyHeader = if (decoyDir.exists()) readHeader(decoyDir) else null
+        if (decoyHeader != null) {
+            try {
+                val (slotId, vmk) = decoyHeader.unwrapAny(passcode, keystoreSecret)
+                decoyMatch = UnlockResult.Success(
+                    vaultDirName = VAULT_DECOY_DIR,
+                    isPrimary = false,
+                    slotId = slotId,
+                    vmk = vmk
+                )
+            } catch (_: AEADBadTagException) {
+                // Passcode did not match decoy vault
             }
         }
 
-        return UnlockResult.Failure("Invalid credentials")
+        if (jitterMaxMs > 0) {
+            try {
+                val delayMs = java.security.SecureRandom().nextInt(jitterMaxMs + 1).toLong()
+                if (delayMs > 0L) Thread.sleep(delayMs)
+            } catch (_: InterruptedException) {}
+        }
+
+        return when {
+            primaryMatch != null -> {
+                if (decoyMatch != null) {
+                    Arrays.fill(decoyMatch.vmk, 0.toByte())
+                }
+                primaryMatch
+            }
+            decoyMatch != null -> decoyMatch
+            else -> UnlockResult.Failure("Invalid credentials")
+        }
     }
 
     fun readHeader(vaultDir: File): VaultKeyHeader? {
         val headerFile = File(vaultDir, HEADER_FILE_NAME)
-        if (!headerFile.exists()) return null
-        val bytes = headerFile.readBytes()
-        return VaultKeyHeader.deserialize(bytes)
+        val backupFile = File(vaultDir, HEADER_BACKUP_FILE_NAME)
+
+        if (headerFile.exists()) {
+            try {
+                return VaultKeyHeader.deserialize(headerFile.readBytes())
+            } catch (_: Exception) {
+                // Fall back to verified backup copy below
+            }
+        }
+
+        if (backupFile.exists()) {
+            try {
+                val bytes = backupFile.readBytes()
+                val header = VaultKeyHeader.deserialize(bytes)
+                // Repair damaged primary header silently from verified backup
+                try {
+                    writeAtomicVerifiedFile(headerFile, bytes)
+                } catch (_: Exception) {}
+                return header
+            } catch (_: Exception) {}
+        }
+
+        return null
     }
 
     fun writeHeader(vaultDir: File, header: VaultKeyHeader) {
+        vaultDir.mkdirs()
         val headerFile = File(vaultDir, HEADER_FILE_NAME)
-        val tempFile = File(vaultDir, "$HEADER_FILE_NAME.tmp")
+        val backupFile = File(vaultDir, HEADER_BACKUP_FILE_NAME)
         val bytes = VaultKeyHeader.serialize(header)
 
-        FileOutputStream(tempFile).use { it.write(bytes) }
-        if (!tempFile.renameTo(headerFile)) {
-            // Atomic rename fallback
-            tempFile.copyTo(headerFile, overwrite = true)
+        // Verify serialization integrity before replacing primary or backup files
+        val verified = VaultKeyHeader.deserialize(bytes)
+        require(verified.slots.size == header.slots.size) { "Header serialization verification mismatch" }
+
+        writeAtomicVerifiedFile(headerFile, bytes)
+        writeAtomicVerifiedFile(backupFile, bytes)
+    }
+
+    private fun writeAtomicVerifiedFile(targetFile: File, bytes: ByteArray) {
+        val parent = targetFile.parentFile ?: throw IllegalStateException("Missing parent directory")
+        val tempFile = File(parent, ".${targetFile.name}.tmp")
+        FileOutputStream(tempFile).use { fos ->
+            fos.write(bytes)
+            fos.flush()
+            try {
+                fos.fd.sync()
+            } catch (_: Exception) {}
+        }
+        if (!tempFile.renameTo(targetFile)) {
+            FileOutputStream(targetFile).use { fos ->
+                fos.write(bytes)
+                fos.flush()
+                try {
+                    fos.fd.sync()
+                } catch (_: Exception) {}
+            }
             tempFile.delete()
         }
     }
 
     fun isInitialized(): Boolean {
-        val primaryHeader = File(File(baseVaultsDir, VAULT_PRIMARY_DIR), HEADER_FILE_NAME)
-        val decoyHeader = File(File(baseVaultsDir, VAULT_DECOY_DIR), HEADER_FILE_NAME)
-        return primaryHeader.exists() && decoyHeader.exists()
+        val primaryDir = File(baseVaultsDir, VAULT_PRIMARY_DIR)
+        val decoyDir = File(baseVaultsDir, VAULT_DECOY_DIR)
+        val hasPrimary = File(primaryDir, HEADER_FILE_NAME).exists() || File(primaryDir, HEADER_BACKUP_FILE_NAME).exists()
+        val hasDecoy = File(decoyDir, HEADER_FILE_NAME).exists() || File(decoyDir, HEADER_BACKUP_FILE_NAME).exists()
+        return hasPrimary && hasDecoy
     }
 
     fun getVaultDir(isPrimary: Boolean): File {

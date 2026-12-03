@@ -333,3 +333,48 @@ fun ApertureIrisIndicator(
         }
     }
 }
+
+/**
+ * Compact orbital aperture spinner used for inline import and decryption feedback (Sprint D).
+ */
+@Composable
+fun ApertureSpinner(
+    modifier: Modifier = Modifier,
+    size: androidx.compose.ui.unit.Dp = 18.dp,
+    tint: Color = MaterialTheme.colorScheme.primary
+) {
+    val transition = rememberInfiniteTransition(label = "apertureSpinner")
+    val angle by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1100, easing = LinearEasing)
+        ),
+        label = "apertureSpinnerAngle"
+    )
+    Canvas(modifier = modifier.size(size)) {
+        val strokeW = 2.dp.toPx()
+        val r = (this.size.minDimension / 2f - strokeW).coerceAtLeast(2f)
+        val c = Offset(this.size.width / 2f, this.size.height / 2f)
+        drawCircle(
+            color = tint.copy(alpha = 0.22f),
+            radius = r,
+            center = c,
+            style = Stroke(width = strokeW)
+        )
+        drawArc(
+            color = tint,
+            startAngle = angle - 90f,
+            sweepAngle = 220f,
+            useCenter = false,
+            topLeft = Offset(c.x - r, c.y - r),
+            size = Size(r * 2f, r * 2f),
+            style = Stroke(width = strokeW, cap = StrokeCap.Round)
+        )
+        drawCircle(
+            color = tint.copy(alpha = 0.85f),
+            radius = (r * 0.28f).coerceAtLeast(1.5f),
+            center = c
+        )
+    }
+}

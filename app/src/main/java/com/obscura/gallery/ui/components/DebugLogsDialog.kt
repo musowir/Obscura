@@ -20,12 +20,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Refresh
-import com.obscura.gallery.ui.designsystem.ObscuraIcons
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -43,14 +43,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.obscura.gallery.ui.theme.DangerCoral
-import com.obscura.gallery.ui.theme.HairlineBorder
-import com.obscura.gallery.ui.theme.MidnightCanvas
-import com.obscura.gallery.ui.theme.MidnightCard
-import com.obscura.gallery.ui.theme.MidnightCardElevated
-import com.obscura.gallery.ui.theme.PearlBlue
-import com.obscura.gallery.ui.theme.PearlWhite
-import com.obscura.gallery.ui.theme.SlateMuted
+import com.obscura.gallery.ui.designsystem.ObscuraIcons
 import com.obscura.gallery.util.DebugLogger
 
 /**
@@ -92,17 +85,17 @@ fun DebugLogsDialog(
                     text = "Debug Trace Logs",
                     fontSize = 18.sp,
                     fontWeight = FontWeight.Bold,
-                    color = PearlWhite
+                    color = MaterialTheme.colorScheme.onSurface
                 )
                 Row {
                     IconButton(onClick = {
                         logText = DebugLogger.getLogs()
                         onShowMessage("Logs refreshed")
                     }) {
-                        Icon(Icons.Rounded.Refresh, contentDescription = "Refresh", tint = PearlBlue)
+                        Icon(Icons.Rounded.Refresh, contentDescription = "Refresh", tint = MaterialTheme.colorScheme.primary)
                     }
                     IconButton(onClick = onDismiss) {
-                        Icon(ObscuraIcons.Close, contentDescription = "Close", tint = SlateMuted, modifier = Modifier.size(20.dp))
+                        Icon(ObscuraIcons.Close, contentDescription = "Close", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
                     }
                 }
             }
@@ -110,9 +103,9 @@ fun DebugLogsDialog(
         text = {
             Column(modifier = Modifier.fillMaxWidth()) {
                 Surface(
-                    color = MidnightCanvas,
+                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
                     shape = RoundedCornerShape(8.dp),
-                    border = BorderStroke(1.dp, HairlineBorder),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(380.dp)
@@ -123,7 +116,7 @@ fun DebugLogsDialog(
                             text = logText,
                             fontSize = 11.sp,
                             fontFamily = FontFamily.Monospace,
-                            color = PearlWhite,
+                            color = MaterialTheme.colorScheme.onSurface,
                             lineHeight = 15.sp
                         )
                     }
@@ -141,7 +134,7 @@ fun DebugLogsDialog(
                     logText = DebugLogger.getLogs()
                     onShowMessage("Logs cleared")
                 }) {
-                    Text("Clear", color = DangerCoral, fontSize = 13.sp)
+                    Text("Clear", color = MaterialTheme.colorScheme.error, fontSize = 13.sp)
                 }
 
                 Row {
@@ -150,17 +143,17 @@ fun DebugLogsDialog(
                             clipboardManager.setText(AnnotatedString(logText))
                             onShowMessage("Logs copied to clipboard")
                         },
-                        colors = ButtonDefaults.buttonColors(containerColor = MidnightCard),
+                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
                         shape = RoundedCornerShape(8.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.ContentCopy,
                             contentDescription = null,
                             modifier = Modifier.size(16.dp),
-                            tint = PearlWhite
+                            tint = MaterialTheme.colorScheme.onSurface
                         )
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Copy", color = PearlWhite, fontSize = 13.sp)
+                        Text("Copy", color = MaterialTheme.colorScheme.onSurface, fontSize = 13.sp)
                     }
 
                     Spacer(modifier = Modifier.width(8.dp))
@@ -169,19 +162,19 @@ fun DebugLogsDialog(
                         onClick = {
                             exportLauncher.launch("obscura_debug_logs_${System.currentTimeMillis()}.txt")
                         },
-                        colors = ButtonDefaults.buttonColors(containerColor = PearlBlue),
+                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
                         shape = RoundedCornerShape(8.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Download,
                             contentDescription = null,
                             modifier = Modifier.size(16.dp),
-                            tint = MidnightCanvas
+                            tint = MaterialTheme.colorScheme.onPrimary
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             text = "Download",
-                            color = MidnightCanvas,
+                            color = MaterialTheme.colorScheme.onPrimary,
                             fontWeight = FontWeight.Bold,
                             fontSize = 13.sp
                         )
@@ -190,7 +183,7 @@ fun DebugLogsDialog(
             }
         },
         dismissButton = null,
-        containerColor = MidnightCardElevated,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
         shape = RoundedCornerShape(16.dp)
     )
 }

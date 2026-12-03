@@ -34,6 +34,7 @@ object VaultBackupManager {
     private const val ENTRY_CATALOG_ENC = "__catalog_enc__"
     private const val ENTRY_ALBUMS_ENC = "__albums_enc__"
     private const val ENTRY_BLOB_PREFIX = "blob/"
+    private const val ENTRY_DB_PREFIX = "db/"
 
     private val secureRandom = SecureRandom()
 
@@ -86,14 +87,14 @@ object VaultBackupManager {
         var blobCount = 0
 
         try {
-            val rawDataOut = DataOutputStream(destinationOut)
-            rawDataOut.writeInt(BACKUP_MAGIC)
-            rawDataOut.writeInt(BACKUP_VERSION)
-            rawDataOut.write(salt)
-            rawDataOut.flush()
+            // Outer prefix is strictly random 16-byte salt (no plaintext "OBSB" fingerprint).
+            destinationOut.write(salt)
+            destinationOut.flush()
 
             val encOut = StreamingContainerV2.createEncryptingStream(destinationOut, streamKey, BACKUP_MEDIA_ID)
             val archiveOut = DataOutputStream(encOut)
+            archiveOut.writeInt(BACKUP_MAGIC)
+            archiveOut.writeInt(BACKUP_VERSION)
 
             // 1. Write VMK entry
             writeArchiveEntry(archiveOut, ENTRY_VMK, vmk.size.toLong()) { out ->
@@ -114,7 +115,19 @@ object VaultBackupManager {
                 }
             }
 
-            // 3. Write all sharded blobs under blobs/
+            // 3. Write encrypted SQLCipher catalog DB files (contains thumbnails, albums, wrapped keys)
+            val dbRoot = File(vaultDir, VaultContainerManager.DB_DIR_NAME)
+            if (dbRoot.exists()) {
+                dbRoot.listFiles()
+                    ?.filter { it.isFile && !it.name.endsWith(".tmp") }
+                    ?.forEach { dbFile ->
+                        writeArchiveEntry(archiveOut, "$ENTRY_DB_PREFIX${dbFile.name}", dbFile.length()) { out ->
+                            FileInputStream(dbFile).use { it.copyTo(out) }
+                        }
+                    }
+            }
+
+            // 4. Write all sharded blobs under blobs/
             val blobsRoot = File(vaultDir, VaultContainerManager.BLOBS_DIR_NAME)
             if (blobsRoot.exists()) {
                 val blobFiles = blobsRoot.walkTopDown()
@@ -153,16 +166,12 @@ object VaultBackupManager {
         backupIn: InputStream,
         recoveryKeyFormatted: String,
         targetVaultDir: File,
-        newPasscode: CharArray
+        newPasscode: CharArray,
+        keystoreSecret: ByteArray? = null,
+        params: Argon2KeyDerivation.Argon2Params = Argon2KeyDerivation.DEFAULT_PARAMS
     ): ByteArray {
         val recoveryBytes = parseRecoveryKey(recoveryKeyFormatted)
         val rawDataIn = DataInputStream(backupIn)
-
-        val magic = rawDataIn.readInt()
-        require(magic == BACKUP_MAGIC) { "Invalid Obscura backup file format" }
-
-        val version = rawDataIn.readInt()
-        require(version == BACKUP_VERSION) { "Unsupported backup version: $version" }
 
         val salt = ByteArray(SALT_SIZE)
         rawDataIn.readFully(salt)
@@ -173,10 +182,16 @@ object VaultBackupManager {
         try {
             targetVaultDir.mkdirs()
             val blobsRoot = File(targetVaultDir, VaultContainerManager.BLOBS_DIR_NAME).apply { mkdirs() }
-            File(targetVaultDir, VaultContainerManager.DB_DIR_NAME).mkdirs()
+            val dbRoot = File(targetVaultDir, VaultContainerManager.DB_DIR_NAME).apply { mkdirs() }
 
             val decIn = StreamingContainerV2.createDecryptingStream(backupIn, streamKey, BACKUP_MEDIA_ID)
             val archiveIn = DataInputStream(decIn)
+
+            val magic = archiveIn.readInt()
+            require(magic == BACKUP_MAGIC) { "Invalid Obscura backup file format" }
+
+            val version = archiveIn.readInt()
+            require(version == BACKUP_VERSION) { "Unsupported backup version: $version" }
 
             val buffer = ByteArray(32768)
             while (true) {
@@ -215,6 +230,14 @@ object VaultBackupManager {
                             copyExactBytes(archiveIn, out, payloadLen, buffer)
                         }
                     }
+                    entryName.startsWith(ENTRY_DB_PREFIX) -> {
+                        val rel = entryName.removePrefix(ENTRY_DB_PREFIX)
+                        require(!rel.contains("..") && !rel.contains("/")) { "Invalid db path in backup" }
+                        val destDb = File(dbRoot, rel)
+                        FileOutputStream(destDb).use { out ->
+                            copyExactBytes(archiveIn, out, payloadLen, buffer)
+                        }
+                    }
                     entryName.startsWith(ENTRY_BLOB_PREFIX) -> {
                         val rel = entryName.removePrefix(ENTRY_BLOB_PREFIX)
                         require(!rel.contains("..")) { "Invalid blob path in backup" }
@@ -242,15 +265,15 @@ object VaultBackupManager {
                 slotType = KeySlot.TYPE_PASSCODE_KEYSTORE,
                 vmk = vmk,
                 passcode = newPasscode,
-                params = Argon2KeyDerivation.DEFAULT_PARAMS
+                keystoreSecret = keystoreSecret,
+                params = params
             )
             val header = VaultKeyHeader(
                 version = VaultKeyHeader.CURRENT_VERSION,
                 createdAtTimestamp = System.currentTimeMillis(),
                 slots = listOf(slot0)
             )
-            val headerBytes = VaultKeyHeader.serialize(header)
-            File(targetVaultDir, VaultContainerManager.HEADER_FILE_NAME).writeBytes(headerBytes)
+            VaultContainerManager(targetVaultDir.parentFile ?: targetVaultDir).writeHeader(targetVaultDir, header)
 
             return vmk
         } finally {

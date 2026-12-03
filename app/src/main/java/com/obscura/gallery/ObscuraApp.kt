@@ -3,11 +3,18 @@ package com.obscura.gallery
 import android.app.Activity
 import android.app.Application
 import android.os.Bundle
+import android.util.Base64
+import com.obscura.gallery.core.crypto.Argon2KeyDerivation
 import com.obscura.gallery.core.crypto.AttemptLimiter
 import com.obscura.gallery.core.crypto.VaultContainerManager
+import com.obscura.gallery.core.keystore.KeystoreManager
 import com.obscura.gallery.core.session.VaultSessionManager
 import com.obscura.gallery.data.repository.VaultPreferences
 import com.obscura.gallery.data.repository.VaultRepository
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import java.io.File
 
 class ObscuraApp : Application(), Application.ActivityLifecycleCallbacks {
@@ -18,6 +25,10 @@ class ObscuraApp : Application(), Application.ActivityLifecycleCallbacks {
     lateinit var repository: VaultRepository
         private set
 
+    val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    val keystoreManager: KeystoreManager by lazy { KeystoreManager() }
+
     val containerManager: VaultContainerManager by lazy {
         VaultContainerManager(File(noBackupFilesDir, "vaults"))
     }
@@ -25,6 +36,35 @@ class ObscuraApp : Application(), Application.ActivityLifecycleCallbacks {
     val attemptLimiter: AttemptLimiter by lazy {
         val hmacKey = ByteArray(32) { (it * 7 + 13).toByte() }
         AttemptLimiter(File(noBackupFilesDir, "limiter.state"), hmacKey)
+    }
+
+    fun resolveDeviceSecret(): ByteArray {
+        val wrapped = preferences.wrappedDeviceSecret?.let { Base64.decode(it, Base64.NO_WRAP) }
+        val iv = preferences.deviceSecretIv?.let { Base64.decode(it, Base64.NO_WRAP) }
+        return keystoreManager.unwrapOrCreateDeviceSecret(
+            wrappedBytes = wrapped,
+            ivBytes = iv,
+            onPersistNewWrapped = { created ->
+                preferences.wrappedDeviceSecret = Base64.encodeToString(created.ciphertext, Base64.NO_WRAP)
+                preferences.deviceSecretIv = Base64.encodeToString(created.iv, Base64.NO_WRAP)
+            }
+        )
+    }
+
+    fun resolveArgon2Params(): Argon2KeyDerivation.Argon2Params {
+        val savedIters = preferences.calibratedArgon2Iterations
+        val savedMem = preferences.calibratedArgon2MemoryKiB
+        if (savedIters >= 1 && savedMem >= 8) {
+            return Argon2KeyDerivation.Argon2Params(
+                iterations = savedIters,
+                memoryKiB = savedMem,
+                parallelism = 1
+            )
+        }
+        val calibrated = Argon2KeyDerivation.calibrate()
+        preferences.calibratedArgon2Iterations = calibrated.iterations
+        preferences.calibratedArgon2MemoryKiB = calibrated.memoryKiB
+        return calibrated
     }
 
     private var activeActivities = 0
@@ -46,9 +86,18 @@ class ObscuraApp : Application(), Application.ActivityLifecycleCallbacks {
         preferences = VaultPreferences(this)
         repository = VaultRepository(this)
 
+        // Sweep any orphan temporary camera files left after prior crash/kill (S-09)
+        appScope.launch(Dispatchers.IO) {
+            repository.sweepCameraTempDir()
+            if (preferences.calibratedArgon2Iterations <= 0) {
+                resolveArgon2Params()
+            }
+        }
+
         // Register memory cleaner callback with VaultSessionManager
         VaultSessionManager.registerMemoryCleaner {
             repository.purgeMemoryCache()
+            repository.sweepCameraTempDir()
         }
 
         registerActivityLifecycleCallbacks(this)

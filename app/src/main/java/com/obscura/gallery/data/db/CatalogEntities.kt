@@ -18,8 +18,28 @@ data class MediaRecord(
     val isFavorite: Boolean = false,
     val deletedAt: Long? = null, // null if active, timestamp if recently deleted
     val tags: String = "",
-    val notes: String = ""
-)
+    val notes: String = "",
+    val wrappedFileKey: ByteArray? = null
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (javaClass != other?.javaClass) return false
+        other as MediaRecord
+        if (id != other.id || blobId != other.blobId || type != other.type || mime != other.mime) return false
+        if (width != other.width || height != other.height || durationMs != other.durationMs) return false
+        if (takenAt != other.takenAt || addedAt != other.addedAt || sizeBytes != other.sizeBytes) return false
+        if (isFavorite != other.isFavorite || deletedAt != other.deletedAt) return false
+        if (tags != other.tags || notes != other.notes) return false
+        return wrappedFileKey.contentEquals(other.wrappedFileKey)
+    }
+
+    override fun hashCode(): Int {
+        var result = id.hashCode()
+        result = 31 * result + blobId.hashCode()
+        result = 31 * result + wrappedFileKey.contentHashCode()
+        return result
+    }
+}
 
 data class AlbumRecord(
     val id: String,

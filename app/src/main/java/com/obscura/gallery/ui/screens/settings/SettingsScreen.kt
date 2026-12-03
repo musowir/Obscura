@@ -117,6 +117,7 @@ fun SettingsScreen(
 
     var isAntiScreenshot by remember { mutableStateOf(preferences.isAntiScreenshotEnabled) }
     var isBiometrics by remember { mutableStateOf(preferences.isBiometricsEnabled) }
+    var isPanicShake by remember { mutableStateOf(preferences.isPanicShakeEnabled) }
     var autoLockSecs by remember { mutableIntStateOf(preferences.autoLockTimeoutSeconds) }
     var isMoveMode by remember { mutableStateOf(preferences.isMoveModeEnabled) }
     var isExifStrip by remember { mutableStateOf(preferences.isExifStripOnExport) }
@@ -141,6 +142,7 @@ fun SettingsScreen(
     }
 
     var showChangePasscodeDialog by remember { mutableStateOf(false) }
+    var showBiometricCoercionWarning by remember { mutableStateOf(false) }
     var showDecoyDialog by remember { mutableStateOf(false) }
     var showAliasDialog by remember { mutableStateOf(false) }
     var showThemeDialog by remember { mutableStateOf(false) }
@@ -240,30 +242,34 @@ fun SettingsScreen(
                     SettingsToggleRow(
                         icon = Icons.Rounded.Fingerprint,
                         title = "Biometric unlock",
-                        description = "Bind vault unlock key to device biometric hardware.",
-                        checked = isBiometrics,
+                        description = if (isDecoy) {
+                            "Biometric settings are locked while this secondary workspace is active."
+                        } else {
+                            "Always opens your primary vault. Disable if you rely on plausible deniability under coercion."
+                        },
+                        checked = if (isDecoy) false else isBiometrics,
                         onCheckedChange = { enabled ->
-                            if (!isDecoy) {
-                                if (enabled) {
-                                    val vmk = VaultSessionManager.keyMaterial?.withVmk { it.clone() }
-                                    if (vmk != null) {
-                                        onBiometricEnroll(vmk) { success ->
-                                            SecureMemory.wipe(vmk)
-                                            isBiometrics = success
-                                            if (!success) {
-                                                scope.launch {
-                                                    snackbarHostState.showSnackbar("Biometric enrollment not completed")
-                                                }
-                                            }
-                                        }
-                                    }
-                                } else {
-                                    onBiometricDisable()
-                                    isBiometrics = false
+                            if (isDecoy) {
+                                scope.launch {
+                                    snackbarHostState.showSnackbar("Biometric unlock cannot be modified here")
                                 }
+                            } else if (enabled) {
+                                showBiometricCoercionWarning = true
                             } else {
-                                isBiometrics = enabled
+                                onBiometricDisable()
+                                isBiometrics = false
                             }
+                        }
+                    )
+                    GroupDivider()
+                    SettingsToggleRow(
+                        icon = ObscuraIcons.Lock,
+                        title = "Panic shake-to-lock",
+                        description = "Firmly shaking the phone while unlocked immediately locks and zeroizes keys.",
+                        checked = isPanicShake,
+                        onCheckedChange = { enabled ->
+                            isPanicShake = enabled
+                            preferences.isPanicShakeEnabled = enabled
                         }
                     )
                     GroupDivider()
@@ -287,7 +293,7 @@ fun SettingsScreen(
                         SettingsToggleRow(
                             icon = Icons.Rounded.CameraFront,
                             title = "Break-in detection",
-                            description = "Captures an encrypted front-camera frame after $breakInThreshold failed attempts.",
+                            description = "Captures an encrypted front-camera frame after $breakInThreshold failed attempts (Android shows the camera indicator dot during capture).",
                             checked = isBreakInEnabled,
                             onCheckedChange = { enabled ->
                                 if (enabled) {
@@ -327,6 +333,19 @@ fun SettingsScreen(
                             title = "Break-in log",
                             description = "Inspect sealed break-in captures encrypted under your primary key.",
                             onClick = onOpenIntruderLogs
+                        )
+                    } else {
+                        GroupDivider()
+                        SettingsActionRow(
+                            icon = ObscuraIcons.Photos,
+                            title = "Populate sample notes",
+                            description = "Adds harmless encrypted placeholder notes/cards to this workspace.",
+                            onClick = {
+                                scope.launch {
+                                    val count = app.repository.seedNeutralDecoySamples()
+                                    snackbarHostState.showSnackbar("Added $count sample items")
+                                }
+                            }
                         )
                     }
                 }
@@ -410,7 +429,7 @@ fun SettingsScreen(
                     SettingsActionRow(
                         icon = Icons.Rounded.Apps,
                         title = "App launcher icon",
-                        description = "${currentAlias.displayTitle} — ${currentAlias.subtitle}",
+                        description = "${currentAlias.displayTitle} — ${currentAlias.subtitle}. Note: Android System Settings > Apps still shows the installed app entry.",
                         onClick = { showAliasDialog = true }
                     )
                 }
@@ -491,6 +510,47 @@ fun SettingsScreen(
         )
 
         // Change Primary/Active Vault Passcode Dialog
+        if (showBiometricCoercionWarning) {
+            AlertDialog(
+                onDismissRequest = { showBiometricCoercionWarning = false },
+                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                title = { Text("Enable biometric unlock?") },
+                text = {
+                    Text(
+                        "Biometrics always unlocks your primary vault, even when a secondary passcode exists. Disable biometrics if someone could compel biometric unlock.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            showBiometricCoercionWarning = false
+                            val vmk = VaultSessionManager.keyMaterial?.withVmk { it.clone() }
+                            if (vmk != null) {
+                                onBiometricEnroll(vmk) { success ->
+                                    SecureMemory.wipe(vmk)
+                                    isBiometrics = success
+                                    if (!success) {
+                                        scope.launch {
+                                            snackbarHostState.showSnackbar("Biometric enrollment not completed")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    ) {
+                        Text("Enable biometrics")
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showBiometricCoercionWarning = false }) {
+                        Text("Cancel")
+                    }
+                }
+            )
+        }
+
         if (showChangePasscodeDialog) {
             ChangePasscodeDialog(
                 onDismiss = { showChangePasscodeDialog = false },
@@ -499,12 +559,19 @@ fun SettingsScreen(
                         val oldChars = oldPin.toCharArray()
                         val newChars = newPin.toCharArray()
                         val ok = withContext(Dispatchers.IO) {
-                            app.containerManager.changePasscode(
-                                isPrimary = !isDecoy,
-                                oldPasscode = oldChars,
-                                newPasscode = newChars,
-                                params = Argon2KeyDerivation.DEFAULT_PARAMS
-                            )
+                            val deviceSecret = app.resolveDeviceSecret()
+                            val params = app.resolveArgon2Params()
+                            try {
+                                app.containerManager.changePasscode(
+                                    isPrimary = !isDecoy,
+                                    oldPasscode = oldChars,
+                                    newPasscode = newChars,
+                                    keystoreSecret = deviceSecret,
+                                    params = params
+                                )
+                            } finally {
+                                SecureMemory.wipe(deviceSecret)
+                            }
                         }
                         SecureMemory.wipe(oldChars)
                         SecureMemory.wipe(newChars)
@@ -524,24 +591,30 @@ fun SettingsScreen(
                 onConfirm = { decoyPin ->
                     scope.launch {
                         val decoyChars = decoyPin.toCharArray()
-                        val collidesPrimary = withContext(Dispatchers.IO) {
-                            val res = app.containerManager.unlock(decoyChars)
-                            res is com.obscura.gallery.core.crypto.VaultContainerManager.UnlockResult.Success && res.isPrimary
-                        }
-                        if (collidesPrimary) {
+                        val deviceSecret = withContext(Dispatchers.IO) { app.resolveDeviceSecret() }
+                        try {
+                            val collidesPrimary = withContext(Dispatchers.IO) {
+                                val res = app.containerManager.unlock(decoyChars, keystoreSecret = deviceSecret)
+                                res is com.obscura.gallery.core.crypto.VaultContainerManager.UnlockResult.Success && res.isPrimary
+                            }
+                            if (collidesPrimary) {
+                                snackbarHostState.showSnackbar("Decoy passcode must differ from your primary passcode")
+                                return@launch
+                            }
+                            withContext(Dispatchers.IO) {
+                                val params = app.resolveArgon2Params()
+                                app.containerManager.configureDecoyPasscode(
+                                    newDecoyPasscode = decoyChars,
+                                    keystoreSecret = deviceSecret,
+                                    params = params
+                                )
+                            }
+                            showDecoyDialog = false
+                            snackbarHostState.showSnackbar("Decoy passcode updated")
+                        } finally {
                             SecureMemory.wipe(decoyChars)
-                            snackbarHostState.showSnackbar("Decoy passcode must differ from your primary passcode")
-                            return@launch
+                            SecureMemory.wipe(deviceSecret)
                         }
-                        withContext(Dispatchers.IO) {
-                            app.containerManager.configureDecoyPasscode(
-                                newDecoyPasscode = decoyChars,
-                                params = Argon2KeyDerivation.DEFAULT_PARAMS
-                            )
-                        }
-                        SecureMemory.wipe(decoyChars)
-                        showDecoyDialog = false
-                        snackbarHostState.showSnackbar("Decoy passcode updated")
                     }
                 }
             )

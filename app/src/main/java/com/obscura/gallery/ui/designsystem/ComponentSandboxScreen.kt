@@ -21,12 +21,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.DeleteForever
-import androidx.compose.material.icons.filled.Folder
-import androidx.compose.material.icons.filled.PhotoLibrary
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.rounded.DeleteForever
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
@@ -41,6 +36,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -48,19 +44,17 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import com.obscura.gallery.ui.components.ApertureIrisIndicator
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import kotlin.math.cos
-import kotlin.math.sin
+import com.obscura.gallery.core.keystore.KeystoreDiagnostic
+import com.obscura.gallery.ui.components.ApertureIrisIndicator
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
  * Debug-only Component Sandbox screen (P0-6).
@@ -111,10 +105,23 @@ private fun SandboxContent(
     onLargeFontChange: (Boolean) -> Unit,
     onBack: (() -> Unit)? = null
 ) {
+    val context = LocalContext.current
     val scrollState = rememberScrollState()
     var pinDigitCount by remember { mutableIntStateOf(3) }
     var switchChecked by remember { mutableStateOf(true) }
     var checkboxChecked by remember { mutableStateOf(true) }
+    var hwStatusText by remember { mutableStateOf("Probing keystore capability...") }
+
+    LaunchedEffect(Unit) {
+        hwStatusText = withContext(Dispatchers.IO) {
+            try {
+                val res = KeystoreDiagnostic.runDiagnostic(context)
+                "${res.resolvedSecurityLevel} (${res.biometricStatus})"
+            } catch (_: Exception) {
+                "Device Keystore probe unavailable in preview"
+            }
+        }
+    }
 
     Scaffold(
         modifier = Modifier.fillMaxSize(),
@@ -136,9 +143,10 @@ private fun SandboxContent(
                 if (onBack != null) {
                     IconButton(onClick = onBack) {
                         Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            imageVector = ObscuraIcons.ArrowBack,
                             contentDescription = "Back",
-                            tint = MaterialTheme.colorScheme.onBackground
+                            tint = MaterialTheme.colorScheme.onBackground,
+                            modifier = Modifier.size(21.dp)
                         )
                     }
                     Spacer(modifier = Modifier.width(8.dp))
@@ -256,27 +264,26 @@ private fun SandboxContent(
                 )
             }
 
-            // 2. Timeline Grid & Real Photography Specimen
-            SectionDivider(title = "Timeline & Real Photography Specimen")
+            // 2. Design Token Swatch Specimen
+            SectionDivider(title = "Tile Surface & Shape Specimens")
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "October 2026",
+                    text = "Container Swatches",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onBackground
                 )
                 Text(
-                    text = "4 photos • 18.2 MB",
+                    text = "PhotoTileShape (6dp)",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
 
-            // 3-column photo grid simulation
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -284,13 +291,13 @@ private fun SandboxContent(
                 Box(
                     modifier = Modifier
                         .weight(1f)
-                        .height(130.dp)
+                        .height(100.dp)
                         .clip(PhotoTileShape)
                         .background(MaterialTheme.colorScheme.primaryContainer),
                     contentAlignment = Alignment.BottomStart
                 ) {
                     Text(
-                        text = "portrait.jpg",
+                        text = "primaryContainer",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onPrimaryContainer,
                         modifier = Modifier.padding(6.dp)
@@ -299,13 +306,13 @@ private fun SandboxContent(
                 Box(
                     modifier = Modifier
                         .weight(1f)
-                        .height(130.dp)
+                        .height(100.dp)
                         .clip(PhotoTileShape)
                         .background(MaterialTheme.colorScheme.secondaryContainer),
                     contentAlignment = Alignment.BottomStart
                 ) {
                     Text(
-                        text = "★ favorite",
+                        text = "favorite token",
                         style = MaterialTheme.typography.labelSmall,
                         color = FunctionalFavoriteDark,
                         modifier = Modifier.padding(6.dp)
@@ -314,19 +321,25 @@ private fun SandboxContent(
                 Box(
                     modifier = Modifier
                         .weight(1f)
-                        .height(130.dp)
+                        .height(100.dp)
                         .clip(PhotoTileShape)
                         .background(MaterialTheme.colorScheme.surfaceVariant),
                     contentAlignment = Alignment.BottomStart
                 ) {
                     Text(
-                        text = "night.jpg",
+                        text = "surfaceVariant",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(6.dp)
                     )
                 }
             }
+
+            Text(
+                text = "Live keystore check: $hwStatusText",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.primary
+            )
 
             // 3. Actions & Plain Verbs
             SectionDivider(title = "Actions & Plain Verbs")
@@ -359,7 +372,7 @@ private fun SandboxContent(
                 ),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Icon(Icons.Default.DeleteForever, contentDescription = null, modifier = Modifier.size(18.dp))
+                Icon(Icons.Rounded.DeleteForever, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(6.dp))
                 Text("Delete forever")
             }
@@ -406,19 +419,19 @@ private fun SandboxContent(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Icon(Icons.Default.PhotoLibrary, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+                        Icon(ObscuraIcons.Photos, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
                         Text("Photos", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                     }
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Icon(Icons.Default.Folder, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
+                        Icon(ObscuraIcons.Albums, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
                         Text("Albums", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Icon(Icons.Default.Search, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
+                        Icon(ObscuraIcons.Search, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
                         Text("Search", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Icon(Icons.Default.Settings, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
+                        Icon(ObscuraIcons.Settings, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
                         Text("Settings", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }

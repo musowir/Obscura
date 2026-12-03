@@ -19,6 +19,7 @@ import com.obscura.gallery.crypto.SecureMemory
 import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
 /**
@@ -27,8 +28,34 @@ import java.util.concurrent.atomic.AtomicReference
  */
 object SilentIntruderCapture {
 
+    private val isCapturing = AtomicBoolean(false)
+
+    /** Returns true when failed unlock attempts should record a break-in capture/event. */
+    fun shouldCapture(isEnabled: Boolean, failedCount: Int, threshold: Int): Boolean =
+        isEnabled && threshold > 0 && failedCount >= threshold
+
     @SuppressLint("MissingPermission")
     fun captureAndSeal(
+        context: Context,
+        sealDir: File,
+        eventsDir: File,
+        attemptCount: Int
+    ) {
+        if (!isCapturing.compareAndSet(false, true)) return
+        try {
+            captureAndSealInternal(
+                context = context,
+                sealDir = sealDir,
+                eventsDir = eventsDir,
+                attemptCount = attemptCount
+            )
+        } finally {
+            isCapturing.set(false)
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun captureAndSealInternal(
         context: Context,
         sealDir: File,
         eventsDir: File,

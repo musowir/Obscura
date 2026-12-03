@@ -1,5 +1,6 @@
 package com.obscura.gallery.core.crypto
 
+import com.obscura.gallery.util.SilentIntruderCapture
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -151,5 +152,49 @@ class AttemptLimiterTest {
         assertEquals(0, limiter.getFailedAttemptCount())
         assertEquals(0L, limiter.getRemainingLockoutSeconds())
         assertFalse(limiter.isLockedOut())
+    }
+
+    @Test
+    fun testBreakInCaptureThresholdGateAcrossFailedAttempts() {
+        val threshold = 3
+
+        assertFalse(SilentIntruderCapture.shouldCapture(isEnabled = false, failedCount = 5, threshold = threshold))
+        assertFalse(SilentIntruderCapture.shouldCapture(isEnabled = true, failedCount = 3, threshold = 0))
+
+        limiter.recordFailedAttempt()
+        assertFalse(
+            SilentIntruderCapture.shouldCapture(
+                isEnabled = true,
+                failedCount = limiter.getFailedAttemptCount(),
+                threshold = threshold
+            )
+        )
+
+        limiter.recordFailedAttempt()
+        assertFalse(
+            SilentIntruderCapture.shouldCapture(
+                isEnabled = true,
+                failedCount = limiter.getFailedAttemptCount(),
+                threshold = threshold
+            )
+        )
+
+        limiter.recordFailedAttempt()
+        assertTrue(
+            SilentIntruderCapture.shouldCapture(
+                isEnabled = true,
+                failedCount = limiter.getFailedAttemptCount(),
+                threshold = threshold
+            )
+        )
+
+        limiter.recordSuccessfulUnlock()
+        assertFalse(
+            SilentIntruderCapture.shouldCapture(
+                isEnabled = true,
+                failedCount = limiter.getFailedAttemptCount(),
+                threshold = threshold
+            )
+        )
     }
 }

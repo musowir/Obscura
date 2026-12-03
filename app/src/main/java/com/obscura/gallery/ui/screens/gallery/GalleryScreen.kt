@@ -54,6 +54,7 @@ import androidx.compose.material.icons.automirrored.rounded.StickyNote2
 import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -143,6 +144,7 @@ fun GalleryScreen(
     var showSortMenu by remember { mutableStateOf(false) }
     var showGridMenu by remember { mutableStateOf(false) }
     var showMoveAlbumDialog by remember { mutableStateOf(false) }
+    var showDeleteSelectionDialog by remember { mutableStateOf(false) }
 
     val groupedMedia = remember(mediaList, sortOrder) {
         if (sortOrder == GallerySortOrder.LARGEST) {
@@ -239,12 +241,12 @@ fun GalleryScreen(
                             )
                         }
                         IconButton(
-                            onClick = { viewModel.deleteSelected() },
+                            onClick = { showDeleteSelectionDialog = true },
                             enabled = selectedMediaIds.isNotEmpty()
                         ) {
                             Icon(
                                 imageVector = ObscuraIcons.Trash,
-                                contentDescription = "Move to Recently deleted",
+                                contentDescription = "Delete selected",
                                 tint = if (selectedMediaIds.isNotEmpty()) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(20.dp)
                             )
@@ -732,6 +734,55 @@ fun GalleryScreen(
             confirmButton = {},
             dismissButton = {
                 TextButton(onClick = { showMoveAlbumDialog = false }) { Text("Cancel") }
+            }
+        )
+    }
+
+    if (showDeleteSelectionDialog) {
+        val count = selectedMediaIds.size
+        AlertDialog(
+            onDismissRequest = { showDeleteSelectionDialog = false },
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            title = {
+                Text(
+                    text = "Delete $count item${if (count == 1) "" else "s"}?",
+                    fontWeight = FontWeight.SemiBold
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Move to Recently deleted for 30 days, or permanently erase the files and encryption keys now.",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    OutlinedButton(
+                        onClick = {
+                            showDeleteSelectionDialog = false
+                            viewModel.deleteSelected()
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Move to Recently deleted")
+                    }
+                    Button(
+                        onClick = {
+                            showDeleteSelectionDialog = false
+                            viewModel.permanentlyDeleteSelected()
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.error,
+                            contentColor = MaterialTheme.colorScheme.onError
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Delete forever")
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { showDeleteSelectionDialog = false }) { Text("Cancel") }
             }
         )
     }

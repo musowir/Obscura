@@ -196,7 +196,10 @@ fun LockScreen(
             delay(200)
             onBiometricRequest(
                 ::triggerBiometricUnlock,
-                { showKeypad = true },
+                {
+                    lockoutRemainingSeconds = attemptLimiter.getRemainingLockoutSeconds()
+                    showKeypad = true
+                },
                 { isVaultKeyLost = true }
             )
         }
@@ -377,7 +380,12 @@ fun LockScreen(
                     is VaultContainerManager.UnlockResult.Failure -> {
                         val lockout = attemptLimiter.recordFailedAttempt()
                         val failedCount = attemptLimiter.getFailedAttemptCount()
-                        if (preferences.isBreakInDetectionEnabled && failedCount >= preferences.breakInThreshold) {
+                        if (SilentIntruderCapture.shouldCapture(
+                                isEnabled = preferences.isBreakInDetectionEnabled,
+                                failedCount = failedCount,
+                                threshold = preferences.breakInThreshold
+                            )
+                        ) {
                             scope.launch(Dispatchers.IO) {
                                 SilentIntruderCapture.captureAndSeal(
                                     context = context,
@@ -498,7 +506,10 @@ fun LockScreen(
                     onClick = {
                         onBiometricRequest(
                             ::triggerBiometricUnlock,
-                            { showKeypad = true },
+                            {
+                                lockoutRemainingSeconds = attemptLimiter.getRemainingLockoutSeconds()
+                                showKeypad = true
+                            },
                             { isVaultKeyLost = true }
                         )
                     },
@@ -699,7 +710,10 @@ fun LockScreen(
                             {
                                 onBiometricRequest(
                                     ::triggerBiometricUnlock,
-                                    { showKeypad = true },
+                                    {
+                                        lockoutRemainingSeconds = attemptLimiter.getRemainingLockoutSeconds()
+                                        showKeypad = true
+                                    },
                                     { isVaultKeyLost = true }
                                 )
                             }

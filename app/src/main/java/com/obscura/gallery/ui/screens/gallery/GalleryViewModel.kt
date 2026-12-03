@@ -356,20 +356,33 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun deleteSelected() {
+    fun deleteSelected() = deleteSelectedInternal(permanent = false)
+
+    fun permanentlyDeleteSelected() = deleteSelectedInternal(permanent = true)
+
+    private fun deleteSelectedInternal(permanent: Boolean) {
         viewModelScope.launch {
             val toDelete = _selectedMediaIds.value
             val currentMedia = mediaList.value
             var count = 0
             for (item in currentMedia) {
                 if (toDelete.contains(item.id)) {
-                    repository.softDeleteMedia(item)
+                    if (permanent) {
+                        repository.permanentlyDeleteMedia(item)
+                    } else {
+                        repository.softDeleteMedia(item)
+                    }
                     count++
                 }
             }
             clearSelection()
             if (count > 0) {
-                _importMessage.value = "Moved $count item${if (count == 1) "" else "s"} to Recently deleted"
+                val suffix = if (count == 1) "" else "s"
+                _importMessage.value = if (permanent) {
+                    "Permanently deleted $count item$suffix"
+                } else {
+                    "Moved $count item$suffix to Recently deleted"
+                }
             }
         }
     }

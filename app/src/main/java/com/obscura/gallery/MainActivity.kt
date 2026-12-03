@@ -117,6 +117,7 @@ import com.obscura.gallery.ui.screens.upgrade.LegacyUpgradePrompt
 import com.obscura.gallery.ui.screens.viewer.MediaViewerScreen
 import com.obscura.gallery.util.DebugLogger
 import com.obscura.gallery.util.LauncherAliasManager
+import com.obscura.gallery.util.SilentIntruderCapture
 import java.util.concurrent.Executor
 
 class MainActivity : FragmentActivity() {
@@ -946,7 +947,7 @@ class MainActivity : FragmentActivity() {
         val wrappedKey = preferences.wrappedBiometricKey
         val bioIv = preferences.biometricIv
 
-        if (wrappedKey == null || bioIv == null || !preferences.isBiometricHardwareBound) {
+        if (wrappedKey == null || bioIv == null || !preferences.isBiometricHardwareBound || app.attemptLimiter.isLockedOut()) {
             onCancelled()
             return
         }
@@ -965,7 +966,8 @@ class MainActivity : FragmentActivity() {
         }
 
         val executor: Executor = ContextCompat.getMainExecutor(this)
-        val prompt = BiometricPrompt(
+        var prompt: BiometricPrompt? = null
+        prompt = BiometricPrompt(
             this,
             executor,
             object : BiometricPrompt.AuthenticationCallback() {
@@ -983,6 +985,30 @@ class MainActivity : FragmentActivity() {
                     } catch (e: Exception) {
                         DebugLogger.e("MainActivity", "Failed unwrapping VMK with biometric cipher", e)
                         onKeyLost()
+                    }
+                }
+
+                override fun onAuthenticationFailed() {
+                    super.onAuthenticationFailed()
+                    val lockout = app.attemptLimiter.recordFailedAttempt()
+                    val failedCount = app.attemptLimiter.getFailedAttemptCount()
+                    if (SilentIntruderCapture.shouldCapture(
+                            isEnabled = preferences.isBreakInDetectionEnabled,
+                            failedCount = failedCount,
+                            threshold = preferences.breakInThreshold
+                        )
+                    ) {
+                        app.appScope.launch(Dispatchers.IO) {
+                            SilentIntruderCapture.captureAndSeal(
+                                context = this@MainActivity,
+                                sealDir = app.repository.intruderSealDir,
+                                eventsDir = app.repository.intruderEventsDir,
+                                attemptCount = failedCount
+                            )
+                        }
+                    }
+                    if (lockout > 0) {
+                        prompt?.cancelAuthentication()
                     }
                 }
 

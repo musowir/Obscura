@@ -74,6 +74,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.SnackbarDuration
@@ -693,69 +694,98 @@ fun MediaViewerScreen(
 
             if (showDeleteConfirm) {
                 val isAlreadyInTrash = currentMedia.deletedAt != null
+                fun performDelete(permanent: Boolean) {
+                    val target = currentMedia
+                    val remainingCount = itemsList.size - 1
+                    val shouldPopBack = remainingCount <= 0
+                    showDeleteConfirm = false
+                    scope.launch {
+                        if (permanent) {
+                            repository.permanentlyDeleteMedia(target)
+                        } else {
+                            repository.softDeleteMedia(target)
+                        }
+                        if (shouldPopBack) {
+                            onBack()
+                        } else {
+                            removedIds = removedIds + target.id
+                            if (!permanent && !isAlreadyInTrash) {
+                                val res = snackbarHostState.showSnackbar(
+                                    message = "Moved to Recently deleted",
+                                    actionLabel = "Undo",
+                                    duration = SnackbarDuration.Short
+                                )
+                                if (res == SnackbarResult.ActionPerformed) {
+                                    repository.restoreMedia(target)
+                                    removedIds = removedIds - target.id
+                                }
+                            }
+                        }
+                    }
+                }
                 AlertDialog(
                     onDismissRequest = { showDeleteConfirm = false },
                     containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                     title = {
                         Text(
-                            if (isAlreadyInTrash) "Delete forever?" else "Move to Recently deleted?",
+                            if (isAlreadyInTrash) "Delete forever?" else "Delete item?",
                             color = MaterialTheme.colorScheme.onSurface,
                             fontWeight = FontWeight.SemiBold
                         )
                     },
                     text = {
-                        Text(
-                            if (isAlreadyInTrash) {
-                                "This item and its encryption key will be permanently erased."
-                            } else {
-                                "It will stay in Recently deleted for 30 days before permanent erasure."
-                            },
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            style = MaterialTheme.typography.bodyMedium
-                        )
-                    },
-                    confirmButton = {
-                        Button(
-                            onClick = {
-                                val target = currentMedia
-                                val remainingCount = itemsList.size - 1
-                                val shouldPopBack = remainingCount <= 0
-                                showDeleteConfirm = false
-                                scope.launch {
-                                    repository.deleteMedia(target)
-                                    if (shouldPopBack) {
-                                        onBack()
-                                    } else {
-                                        removedIds = removedIds + target.id
-                                        if (!isAlreadyInTrash) {
-                                            val res = snackbarHostState.showSnackbar(
-                                                message = "Moved to Recently deleted",
-                                                actionLabel = "Undo",
-                                                duration = SnackbarDuration.Short
-                                            )
-                                            if (res == SnackbarResult.ActionPerformed) {
-                                                repository.restoreMedia(target)
-                                                removedIds = removedIds - target.id
-                                            }
-                                        }
-                                    }
-                                }
-                            },
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.error,
-                                contentColor = MaterialTheme.colorScheme.onError
+                        if (isAlreadyInTrash) {
+                            Text(
+                                "This item and its encryption key will be permanently erased.",
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                style = MaterialTheme.typography.bodyMedium
                             )
-                        ) {
-                            Text(if (isAlreadyInTrash) "Delete forever" else "Move to Recently deleted")
+                        } else {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Text(
+                                    "Move to Recently deleted for 30 days, or permanently erase the file and encryption key now.",
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                                OutlinedButton(
+                                    onClick = { performDelete(permanent = false) },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text("Move to Recently deleted")
+                                }
+                                Button(
+                                    onClick = { performDelete(permanent = true) },
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = MaterialTheme.colorScheme.error,
+                                        contentColor = MaterialTheme.colorScheme.onError
+                                    ),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text("Delete forever")
+                                }
+                            }
                         }
                     },
-                dismissButton = {
-                    TextButton(onClick = { showDeleteConfirm = false }) {
-                        Text("Cancel")
+                    confirmButton = {
+                        if (isAlreadyInTrash) {
+                            Button(
+                                onClick = { performDelete(permanent = true) },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.error,
+                                    contentColor = MaterialTheme.colorScheme.onError
+                                )
+                            ) {
+                                Text("Delete forever")
+                            }
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { showDeleteConfirm = false }) {
+                            Text("Cancel")
+                        }
                     }
-                }
-            )
-        }
+                )
+            }
 
         SnackbarHost(
             hostState = snackbarHostState,

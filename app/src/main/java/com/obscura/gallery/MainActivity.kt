@@ -17,16 +17,22 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -47,13 +53,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.CameraAlt
-import androidx.compose.material.icons.filled.Folder
-import androidx.compose.material.icons.filled.PhotoLibrary
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -77,6 +76,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -91,6 +91,7 @@ import com.obscura.gallery.crypto.SecureMemory
 import com.obscura.gallery.data.model.EncryptedMedia
 import com.obscura.gallery.data.model.VaultSession
 import com.obscura.gallery.ui.designsystem.FloatingToolbarShape
+import com.obscura.gallery.ui.designsystem.ObscuraIcons
 import com.obscura.gallery.ui.designsystem.ObscuraMotion
 import com.obscura.gallery.ui.designsystem.ObscuraTheme
 import com.obscura.gallery.ui.designsystem.TrueDarkBackground
@@ -280,9 +281,15 @@ class MainActivity : FragmentActivity() {
                             }
                         )
                     } else {
-                        Crossfade(
+                        AnimatedContent(
                             targetState = isUnlocked,
-                            animationSpec = tween(durationMillis = 280),
+                            transitionSpec = {
+                                (fadeIn(tween(260, easing = ObscuraMotion.DecelerateEasing)) +
+                                    scaleIn(
+                                        initialScale = 0.96f,
+                                        animationSpec = tween(260, easing = ObscuraMotion.DecelerateEasing)
+                                    )) togetherWith fadeOut(tween(180))
+                            },
                             label = "VaultUnlockTransition"
                         ) { unlocked ->
                             if (!unlocked) {
@@ -295,8 +302,8 @@ class MainActivity : FragmentActivity() {
                                         preferences = preferences,
                                         repository = repository,
                                         onUnlocked = { currentScreen = Screen.Gallery },
-                                        onBiometricRequest = { onCancelled, onKeyLost ->
-                                            launchBiometricPrompt(onCancelled, onKeyLost)
+                                        onBiometricRequest = { onAuthenticated, onCancelled, onKeyLost ->
+                                            launchBiometricPrompt(onAuthenticated, onCancelled, onKeyLost)
                                         },
                                         onBiometricEnroll = { vmkCopy, onDone ->
                                             launchBiometricEnrollment(vmkCopy, onDone)
@@ -330,9 +337,68 @@ class MainActivity : FragmentActivity() {
                                     false
                                 }
                             }
-                            Crossfade(
+                            AnimatedContent(
                                 targetState = currentScreen,
-                                animationSpec = tween(if (reducedMotion) 0 else ObscuraMotion.DurationMedium),
+                                transitionSpec = {
+                                    if (reducedMotion) {
+                                        fadeIn(tween(0)) togetherWith fadeOut(tween(0))
+                                    } else {
+                                        val duration = ObscuraMotion.DurationMedium
+                                        val isModalEnter = targetState is Screen.Viewer ||
+                                            targetState is Screen.Camera ||
+                                            targetState is Screen.Editor
+                                        val isModalExit = initialState is Screen.Viewer ||
+                                            initialState is Screen.Camera ||
+                                            initialState is Screen.Editor
+
+                                        when {
+                                            initialState is Screen.Viewer && targetState is Screen.Editor -> {
+                                                (slideInHorizontally(tween(duration, easing = ObscuraMotion.StandardEasing)) { it / 4 } +
+                                                    fadeIn(tween(duration))) togetherWith
+                                                    (slideOutHorizontally(tween(duration, easing = ObscuraMotion.StandardEasing)) { -it / 5 } +
+                                                        fadeOut(tween(duration / 2)))
+                                            }
+                                            initialState is Screen.Editor && targetState is Screen.Viewer -> {
+                                                (slideInHorizontally(tween(duration, easing = ObscuraMotion.StandardEasing)) { -it / 4 } +
+                                                    fadeIn(tween(duration))) togetherWith
+                                                    (slideOutHorizontally(tween(duration, easing = ObscuraMotion.StandardEasing)) { it / 5 } +
+                                                        fadeOut(tween(duration / 2)))
+                                            }
+                                            isModalEnter -> {
+                                                (scaleIn(
+                                                    initialScale = 0.94f,
+                                                    animationSpec = tween(duration, easing = ObscuraMotion.DecelerateEasing)
+                                                ) + fadeIn(tween(duration))) togetherWith
+                                                    fadeOut(tween(duration / 2))
+                                            }
+                                            isModalExit -> {
+                                                fadeIn(tween(duration)) togetherWith
+                                                    (scaleOut(
+                                                        targetScale = 0.94f,
+                                                        animationSpec = tween(duration, easing = ObscuraMotion.AccelerateEasing)
+                                                    ) + fadeOut(tween(duration)))
+                                            }
+                                            else -> {
+                                                val fromRank = screenRank(initialState)
+                                                val toRank = screenRank(targetState)
+                                                val goingForward = toRank >= fromRank
+                                                val shift = if (kotlin.math.abs(toRank - fromRank) >= 10) 4 else 8
+                                                (slideInHorizontally(tween(duration, easing = ObscuraMotion.StandardEasing)) {
+                                                    if (goingForward) it / shift else -it / shift
+                                                } + fadeIn(tween(duration))) togetherWith
+                                                    (slideOutHorizontally(tween(duration, easing = ObscuraMotion.StandardEasing)) {
+                                                        if (goingForward) -it / shift else it / shift
+                                                    } + fadeOut(tween(duration / 2)))
+                                            }
+                                        }
+                                    }
+                                },
+                                contentKey = {
+                                    when (it) {
+                                        is Screen.AlbumDetail -> "AlbumDetail_${it.album.id}"
+                                        else -> it::class
+                                    }
+                                },
                                 label = "ScreenTransition"
                             ) { screen ->
                                 when (screen) {
@@ -554,6 +620,14 @@ class MainActivity : FragmentActivity() {
 
                                     // Detached Circular Quick Add / Camera Button
                                     Box {
+                                        val addRotation by animateFloatAsState(
+                                            targetValue = if (showQuickAddMenu) 45f else 0f,
+                                            animationSpec = spring(
+                                                dampingRatio = Spring.DampingRatioMediumBouncy,
+                                                stiffness = Spring.StiffnessMedium
+                                            ),
+                                            label = "quickAddRotate"
+                                        )
                                         Surface(
                                             shape = CircleShape,
                                             color = MaterialTheme.colorScheme.primary,
@@ -566,9 +640,11 @@ class MainActivity : FragmentActivity() {
                                         ) {
                                             Box(contentAlignment = Alignment.Center) {
                                                 Icon(
-                                                    imageVector = Icons.Default.Add,
+                                                    imageVector = ObscuraIcons.Add,
                                                     contentDescription = "Add or capture",
-                                                    modifier = Modifier.size(26.dp)
+                                                    modifier = Modifier
+                                                        .size(24.dp)
+                                                        .graphicsLayer { rotationZ = addRotation }
                                                 )
                                             }
                                         }
@@ -581,7 +657,12 @@ class MainActivity : FragmentActivity() {
                                             DropdownMenuItem(
                                                 text = { Text("Take photo or video") },
                                                 leadingIcon = {
-                                                    Icon(Icons.Default.CameraAlt, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                                    Icon(
+                                                        ObscuraIcons.Camera,
+                                                        contentDescription = null,
+                                                        tint = MaterialTheme.colorScheme.primary,
+                                                        modifier = Modifier.size(20.dp)
+                                                    )
                                                 },
                                                 onClick = {
                                                     showQuickAddMenu = false
@@ -591,7 +672,12 @@ class MainActivity : FragmentActivity() {
                                             DropdownMenuItem(
                                                 text = { Text("Import from gallery") },
                                                 leadingIcon = {
-                                                    Icon(Icons.Default.PhotoLibrary, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                                    Icon(
+                                                        ObscuraIcons.Photos,
+                                                        contentDescription = null,
+                                                        tint = MaterialTheme.colorScheme.primary,
+                                                        modifier = Modifier.size(20.dp)
+                                                    )
                                                 },
                                                 onClick = {
                                                     showQuickAddMenu = false
@@ -601,7 +687,12 @@ class MainActivity : FragmentActivity() {
                                             DropdownMenuItem(
                                                 text = { Text("Choose from files") },
                                                 leadingIcon = {
-                                                    Icon(Icons.Default.Folder, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                                    Icon(
+                                                        ObscuraIcons.Folder,
+                                                        contentDescription = null,
+                                                        tint = MaterialTheme.colorScheme.primary,
+                                                        modifier = Modifier.size(20.dp)
+                                                    )
                                                 },
                                                 onClick = {
                                                     showQuickAddMenu = false
@@ -783,12 +874,12 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun launchBiometricPrompt(
+        onAuthenticated: (ByteArray) -> Unit,
         onCancelled: () -> Unit = {},
         onKeyLost: () -> Unit = {}
     ) {
         val app = application as ObscuraApp
         val preferences = app.preferences
-        val repository = app.repository
         val wrappedKey = preferences.wrappedBiometricKey
         val bioIv = preferences.biometricIv
 
@@ -825,10 +916,7 @@ class MainActivity : FragmentActivity() {
                     try {
                         val cipherBytes = Base64.decode(wrappedKey, Base64.NO_WRAP)
                         val rawVmk = keystoreManager.unwrapSecret(cipher, cipherBytes)
-                        VaultSession.unlock(rawVmk, isDecoy = false)
-                        lifecycleScope.launch {
-                            repository.loadCatalog(isDecoy = false)
-                        }
+                        onAuthenticated(rawVmk)
                     } catch (e: Exception) {
                         DebugLogger.e("MainActivity", "Failed unwrapping VMK with biometric cipher", e)
                         onKeyLost()
@@ -853,6 +941,17 @@ class MainActivity : FragmentActivity() {
     }
 }
 
+private fun screenRank(screen: Screen): Int = when (screen) {
+    is Screen.Gallery -> 0
+    is Screen.Albums -> 1
+    is Screen.AlbumDetail -> 11
+    is Screen.Search -> 2
+    is Screen.Settings -> 3
+    is Screen.IntruderLogs -> 23
+    is Screen.BackupRestore -> 24
+    else -> 0
+}
+
 @Composable
 private fun LiquidFloatingNavBar(
     selectedIndex: Int,
@@ -861,10 +960,10 @@ private fun LiquidFloatingNavBar(
 ) {
     val navItems = remember {
         listOf(
-            Icons.Default.PhotoLibrary to "Photos",
-            Icons.Default.Folder to "Albums",
-            Icons.Default.Search to "Search",
-            Icons.Default.Settings to "Settings"
+            ObscuraIcons.Photos to "Photos",
+            ObscuraIcons.Albums to "Albums",
+            ObscuraIcons.Search to "Search",
+            ObscuraIcons.Settings to "Settings"
         )
     }
     var previousIndex by remember { mutableStateOf(selectedIndex) }
@@ -1022,6 +1121,14 @@ private fun LiquidFloatingNavBar(
                         animationSpec = tween(durationMillis = 180),
                         label = "navItemColor"
                     )
+                    val iconScale by animateFloatAsState(
+                        targetValue = if (isSelected) 1.08f else 0.96f,
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioMediumBouncy,
+                            stiffness = Spring.StiffnessMedium
+                        ),
+                        label = "navItemScale"
+                    )
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center,
@@ -1039,7 +1146,12 @@ private fun LiquidFloatingNavBar(
                             imageVector = icon,
                             contentDescription = label,
                             tint = contentColor,
-                            modifier = Modifier.size(20.dp)
+                            modifier = Modifier
+                                .size(20.dp)
+                                .graphicsLayer {
+                                    scaleX = iconScale
+                                    scaleY = iconScale
+                                }
                         )
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(

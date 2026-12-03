@@ -1,6 +1,14 @@
 package com.obscura.gallery.ui.screens.albums
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -30,21 +38,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.DriveFileMove
-import androidx.compose.material.icons.automirrored.filled.Sort
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.DeleteForever
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.filled.Folder
-import androidx.compose.material.icons.filled.FolderOff
-import androidx.compose.material.icons.filled.GridView
-import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.PhotoAlbum
-import androidx.compose.material.icons.filled.RestoreFromTrash
+import androidx.compose.material.icons.rounded.DeleteForever
+import androidx.compose.material.icons.rounded.FolderOff
+import androidx.compose.material.icons.rounded.RestoreFromTrash
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -70,6 +66,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import com.obscura.gallery.ui.designsystem.ObscuraIcons
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -173,9 +171,10 @@ fun AlbumDetailScreen(
                     }
                 ) {
                     Icon(
-                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        imageVector = ObscuraIcons.ArrowBack,
                         contentDescription = if (isSelectionMode) "Cancel selection" else "Back",
-                        tint = MaterialTheme.colorScheme.onBackground
+                        tint = MaterialTheme.colorScheme.onBackground,
+                        modifier = Modifier.size(21.dp)
                     )
                 }
                 Spacer(modifier = Modifier.width(4.dp))
@@ -214,7 +213,7 @@ fun AlbumDetailScreen(
                             }
                         }) {
                             Icon(
-                                imageVector = Icons.Default.RestoreFromTrash,
+                                imageVector = Icons.Rounded.RestoreFromTrash,
                                 contentDescription = "Restore selected",
                                 tint = MaterialTheme.colorScheme.primary
                             )
@@ -227,7 +226,7 @@ fun AlbumDetailScreen(
                             }
                         }) {
                             Icon(
-                                imageVector = Icons.Default.DeleteForever,
+                                imageVector = Icons.Rounded.DeleteForever,
                                 contentDescription = "Delete forever",
                                 tint = MaterialTheme.colorScheme.error
                             )
@@ -240,7 +239,7 @@ fun AlbumDetailScreen(
                                 selectedIds = emptySet()
                             }
                         }) {
-                            Icon(Icons.Default.Favorite, contentDescription = "Toggle favorite")
+                            Icon(ObscuraIcons.HeartFilled, contentDescription = "Toggle favorite", modifier = Modifier.size(20.dp))
                         }
                         if (!liveAlbum.isSystem) {
                             IconButton(onClick = {
@@ -250,11 +249,11 @@ fun AlbumDetailScreen(
                                     selectedIds = emptySet()
                                 }
                             }) {
-                                Icon(Icons.Default.FolderOff, contentDescription = "Remove from album")
+                                Icon(Icons.Rounded.FolderOff, contentDescription = "Remove from album")
                             }
                         }
                         IconButton(onClick = { showMoveAlbumDialog = true }) {
-                            Icon(Icons.AutoMirrored.Filled.DriveFileMove, contentDescription = "Move to album")
+                            Icon(ObscuraIcons.FolderMove, contentDescription = "Move to album", modifier = Modifier.size(20.dp))
                         }
                         IconButton(onClick = {
                             val targets = albumMedia.filter { it.id in selectedIds }
@@ -264,9 +263,10 @@ fun AlbumDetailScreen(
                             }
                         }) {
                             Icon(
-                                imageVector = Icons.Default.Delete,
+                                imageVector = ObscuraIcons.Trash,
                                 contentDescription = "Delete selected",
-                                tint = MaterialTheme.colorScheme.error
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(20.dp)
                             )
                         }
                     }
@@ -278,7 +278,7 @@ fun AlbumDetailScreen(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box {
                         IconButton(onClick = { showGridMenu = true }) {
-                            Icon(Icons.Default.GridView, contentDescription = "Grid columns")
+                            Icon(ObscuraIcons.Grid, contentDescription = "Grid columns", modifier = Modifier.size(20.dp))
                         }
                         DropdownMenu(
                             expanded = showGridMenu,
@@ -305,7 +305,7 @@ fun AlbumDetailScreen(
                     if (!isTrash) {
                         Box {
                             IconButton(onClick = { showSortMenu = true }) {
-                                Icon(Icons.AutoMirrored.Filled.Sort, contentDescription = "Sort order")
+                                Icon(ObscuraIcons.Sort, contentDescription = "Sort order", modifier = Modifier.size(20.dp))
                             }
                             DropdownMenu(
                                 expanded = showSortMenu,
@@ -332,8 +332,9 @@ fun AlbumDetailScreen(
                     if (!isTrash && liveAlbum.id != EncryptedMedia.FAVORITES_ALBUM_ID) {
                         IconButton(onClick = { onImportToAlbum(liveAlbum.id) }) {
                             Icon(
-                                imageVector = Icons.Default.Add,
-                                contentDescription = "Add photos to album"
+                                imageVector = ObscuraIcons.Add,
+                                contentDescription = "Add photos to album",
+                                modifier = Modifier.size(20.dp)
                             )
                         }
                     }
@@ -349,8 +350,9 @@ fun AlbumDetailScreen(
                         Box {
                             IconButton(onClick = { showOverflowMenu = true }) {
                                 Icon(
-                                    imageVector = Icons.Default.MoreVert,
-                                    contentDescription = "Album options"
+                                    imageVector = ObscuraIcons.MoreVert,
+                                    contentDescription = "Album options",
+                                    modifier = Modifier.size(20.dp)
                                 )
                             }
                             DropdownMenu(
@@ -359,7 +361,7 @@ fun AlbumDetailScreen(
                             ) {
                                 DropdownMenuItem(
                                     text = { Text("Rename album") },
-                                    leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null) },
+                                    leadingIcon = { Icon(ObscuraIcons.Edit, contentDescription = null, modifier = Modifier.size(18.dp)) },
                                     onClick = {
                                         showOverflowMenu = false
                                         renameDraft = liveAlbum.name
@@ -370,9 +372,10 @@ fun AlbumDetailScreen(
                                     text = { Text("Delete album", color = MaterialTheme.colorScheme.error) },
                                     leadingIcon = {
                                         Icon(
-                                            Icons.Default.Delete,
+                                            ObscuraIcons.Trash,
                                             contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.error
+                                            tint = MaterialTheme.colorScheme.error,
+                                            modifier = Modifier.size(18.dp)
                                         )
                                     },
                                     onClick = {
@@ -415,7 +418,7 @@ fun AlbumDetailScreen(
                     modifier = Modifier.padding(32.dp)
                 ) {
                     Icon(
-                        imageVector = if (isTrash) Icons.Default.DeleteForever else Icons.Default.PhotoAlbum,
+                        imageVector = if (isTrash) Icons.Rounded.DeleteForever else ObscuraIcons.Albums,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(44.dp)
@@ -432,7 +435,7 @@ fun AlbumDetailScreen(
                             onClick = { onImportToAlbum(liveAlbum.id) },
                             shape = ControlShape
                         ) {
-                            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Icon(ObscuraIcons.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(6.dp))
                             Text("Import photos here")
                         }
@@ -449,13 +452,26 @@ fun AlbumDetailScreen(
             ) {
                 items(albumMedia, key = { it.id }) { item ->
                     val isSelected = selectedIds.contains(item.id)
+                    val tileScale by animateFloatAsState(
+                        targetValue = if (isSelected) 0.90f else 1f,
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioMediumBouncy,
+                            stiffness = Spring.StiffnessMedium
+                        ),
+                        label = "albumTileScale"
+                    )
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
                             .aspectRatio(1f)
+                            .animateItemPlacement()
+                            .graphicsLayer {
+                                scaleX = tileScale
+                                scaleY = tileScale
+                            }
                             .clip(PhotoTileShape)
                             .border(
-                                width = if (isSelected) 3.dp else 0.dp,
+                                width = if (isSelected) 2.5.dp else 0.dp,
                                 color = if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent,
                                 shape = PhotoTileShape
                             )
@@ -481,28 +497,35 @@ fun AlbumDetailScreen(
 
                         if (item.isFavorite && !isTrash) {
                             Icon(
-                                imageVector = Icons.Default.Favorite,
+                                imageVector = ObscuraIcons.HeartFilled,
                                 contentDescription = null,
                                 tint = FunctionalFavoriteDark,
                                 modifier = Modifier
                                     .align(Alignment.TopStart)
                                     .padding(6.dp)
-                                    .size(15.dp)
+                                    .size(14.dp)
                             )
                         }
 
-                        if (isSelected) {
+                        androidx.compose.animation.AnimatedVisibility(
+                            visible = isSelected,
+                            enter = scaleIn(
+                                spring(dampingRatio = Spring.DampingRatioMediumBouncy)
+                            ) + fadeIn(),
+                            exit = scaleOut() + fadeOut(),
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(6.dp)
+                        ) {
                             Box(
                                 modifier = Modifier
-                                    .align(Alignment.TopEnd)
-                                    .padding(6.dp)
                                     .size(20.dp)
                                     .clip(CircleShape)
                                     .background(MaterialTheme.colorScheme.primary),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
-                                    imageVector = Icons.Default.Check,
+                                    imageVector = ObscuraIcons.Check,
                                     contentDescription = "Selected",
                                     tint = MaterialTheme.colorScheme.onPrimary,
                                     modifier = Modifier.size(13.dp)
@@ -599,7 +622,7 @@ fun AlbumDetailScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(
-                                imageVector = Icons.Default.Folder,
+                                imageVector = ObscuraIcons.Folder,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(20.dp)

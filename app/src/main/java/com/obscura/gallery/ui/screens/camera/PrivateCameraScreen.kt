@@ -30,7 +30,11 @@ import android.view.TextureView
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -61,16 +65,13 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Cameraswitch
-import androidx.compose.material.icons.filled.FlashAuto
-import androidx.compose.material.icons.filled.FlashOff
-import androidx.compose.material.icons.filled.FlashOn
-import androidx.compose.material.icons.filled.GridOff
-import androidx.compose.material.icons.filled.GridOn
-import androidx.compose.material.icons.filled.Highlight
-import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.Photo
+import androidx.compose.material.icons.rounded.Cameraswitch
+import androidx.compose.material.icons.rounded.FlashAuto
+import androidx.compose.material.icons.rounded.FlashOff
+import androidx.compose.material.icons.rounded.FlashOn
+import androidx.compose.material.icons.rounded.GridOff
+import androidx.compose.material.icons.rounded.GridOn
+import androidx.compose.material.icons.rounded.Highlight
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -98,6 +99,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -110,6 +112,7 @@ import androidx.core.content.ContextCompat
 import com.obscura.gallery.data.model.EncryptedMedia
 import com.obscura.gallery.data.repository.VaultRepository
 import com.obscura.gallery.ui.components.EncryptedThumbnail
+import com.obscura.gallery.ui.designsystem.ObscuraIcons
 import com.obscura.gallery.ui.designsystem.TabularFigures
 import com.obscura.gallery.ui.designsystem.TrueDarkBackground
 import com.obscura.gallery.util.DebugLogger
@@ -446,9 +449,10 @@ fun PrivateCameraScreen(
                             .background(Color.Black.copy(alpha = 0.45f))
                     ) {
                         Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            imageVector = ObscuraIcons.ArrowBack,
                             contentDescription = "Close camera",
-                            tint = Color.White
+                            tint = Color.White,
+                            modifier = Modifier.size(21.dp)
                         )
                     }
 
@@ -479,7 +483,7 @@ fun PrivateCameraScreen(
                                 )
                             } else {
                                 Icon(
-                                    imageVector = Icons.Default.Lock,
+                                    imageVector = ObscuraIcons.Lock,
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.size(14.dp)
@@ -514,10 +518,10 @@ fun PrivateCameraScreen(
                             ) {
                                 Icon(
                                     imageVector = when (flashMode) {
-                                        CameraFlashMode.OFF -> Icons.Default.FlashOff
-                                        CameraFlashMode.AUTO -> Icons.Default.FlashAuto
-                                        CameraFlashMode.ON -> Icons.Default.FlashOn
-                                        CameraFlashMode.TORCH -> Icons.Default.Highlight
+                                        CameraFlashMode.OFF -> Icons.Rounded.FlashOff
+                                        CameraFlashMode.AUTO -> Icons.Rounded.FlashAuto
+                                        CameraFlashMode.ON -> Icons.Rounded.FlashOn
+                                        CameraFlashMode.TORCH -> Icons.Rounded.Highlight
                                     },
                                     contentDescription = "Flash ${flashMode.label}",
                                     tint = if (flashMode == CameraFlashMode.OFF) Color.White else Color(0xFFFFD54F),
@@ -534,7 +538,7 @@ fun PrivateCameraScreen(
                                 .background(Color.Black.copy(alpha = 0.45f))
                         ) {
                             Icon(
-                                imageVector = if (showGridLines) Icons.Default.GridOn else Icons.Default.GridOff,
+                                imageVector = if (showGridLines) Icons.Rounded.GridOn else Icons.Rounded.GridOff,
                                 contentDescription = "Toggle grid lines",
                                 tint = if (showGridLines) MaterialTheme.colorScheme.primary else Color.White,
                                 modifier = Modifier.size(20.dp)
@@ -657,8 +661,18 @@ fun PrivateCameraScreen(
                         Row(modifier = Modifier.padding(4.dp)) {
                             CameraCaptureMode.entries.forEach { mode ->
                                 val selected = captureMode == mode
+                                val pillBg by animateColorAsState(
+                                    targetValue = if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+                                    animationSpec = tween(180),
+                                    label = "cameraModeBg"
+                                )
+                                val pillFg by animateColorAsState(
+                                    targetValue = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else Color.White.copy(alpha = 0.78f),
+                                    animationSpec = tween(180),
+                                    label = "cameraModeFg"
+                                )
                                 Surface(
-                                    color = if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+                                    color = pillBg,
                                     shape = RoundedCornerShape(20.dp),
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(20.dp))
@@ -668,7 +682,7 @@ fun PrivateCameraScreen(
                                 ) {
                                     Text(
                                         text = if (mode == CameraCaptureMode.PHOTO) "Photo" else "Video",
-                                        color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else Color.White.copy(alpha = 0.78f),
+                                        color = pillFg,
                                         style = MaterialTheme.typography.labelMedium,
                                         modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp)
                                     )
@@ -716,7 +730,7 @@ fun PrivateCameraScreen(
                                 }
                                 else -> {
                                     Icon(
-                                        imageVector = Icons.Default.Photo,
+                                        imageVector = ObscuraIcons.Photos,
                                         contentDescription = "No recent vault media",
                                         tint = Color.White.copy(alpha = 0.5f),
                                         modifier = Modifier.size(22.dp)
@@ -779,37 +793,53 @@ fun PrivateCameraScreen(
                                 },
                             contentAlignment = Alignment.Center
                         ) {
+                            val shutterInnerSize by animateDpAsState(
+                                targetValue = when {
+                                    isRecording -> 28.dp
+                                    captureMode == CameraCaptureMode.VIDEO -> 58.dp
+                                    else -> 60.dp
+                                },
+                                animationSpec = spring(
+                                    dampingRatio = Spring.DampingRatioMediumBouncy,
+                                    stiffness = Spring.StiffnessMedium
+                                ),
+                                label = "shutterInnerSize"
+                            )
+                            val shutterInnerRadius by animateDpAsState(
+                                targetValue = if (isRecording) 6.dp else 30.dp,
+                                animationSpec = tween(180),
+                                label = "shutterInnerRadius"
+                            )
+                            val shutterInnerColor by animateColorAsState(
+                                targetValue = if (captureMode == CameraCaptureMode.PHOTO) Color.White else Color(0xFFDF3B3B),
+                                animationSpec = tween(180),
+                                label = "shutterInnerColor"
+                            )
                             if (isCapturing) {
                                 CircularProgressIndicator(
                                     color = MaterialTheme.colorScheme.primary,
                                     strokeWidth = 2.5.dp,
                                     modifier = Modifier.size(34.dp)
                                 )
-                            } else if (captureMode == CameraCaptureMode.PHOTO) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(60.dp)
-                                        .clip(CircleShape)
-                                        .background(Color.White)
-                                )
-                            } else if (isRecording) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(28.dp)
-                                        .clip(RoundedCornerShape(4.dp))
-                                        .background(Color(0xFFDF3B3B))
-                                )
                             } else {
                                 Box(
                                     modifier = Modifier
-                                        .size(58.dp)
-                                        .clip(CircleShape)
-                                        .background(Color(0xFFDF3B3B))
+                                        .size(shutterInnerSize)
+                                        .clip(RoundedCornerShape(shutterInnerRadius))
+                                        .background(shutterInnerColor)
                                 )
                             }
                         }
 
                         // Bottom-Right Lens Flip Button
+                        val lensRotation by animateFloatAsState(
+                            targetValue = if (useFrontCamera) 180f else 0f,
+                            animationSpec = spring(
+                                dampingRatio = Spring.DampingRatioMediumBouncy,
+                                stiffness = Spring.StiffnessMediumLow
+                            ),
+                            label = "lensFlipRotation"
+                        )
                         IconButton(
                             onClick = {
                                 if (!isRecording && !isCapturing) {
@@ -824,10 +854,12 @@ fun PrivateCameraScreen(
                                 .background(Color.Black.copy(alpha = 0.5f))
                         ) {
                             Icon(
-                                imageVector = Icons.Default.Cameraswitch,
+                                imageVector = Icons.Rounded.Cameraswitch,
                                 contentDescription = "Switch camera",
                                 tint = Color.White,
-                                modifier = Modifier.size(24.dp)
+                                modifier = Modifier
+                                    .size(24.dp)
+                                    .graphicsLayer { rotationY = lensRotation }
                             )
                         }
                     }

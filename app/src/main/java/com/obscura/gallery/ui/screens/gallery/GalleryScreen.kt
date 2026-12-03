@@ -1,6 +1,16 @@
 package com.obscura.gallery.ui.screens.gallery
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -40,21 +50,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.DriveFileMove
-import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.automirrored.rounded.StickyNote2
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.BugReport
-import androidx.compose.material.icons.filled.CameraAlt
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.filled.Folder
-import androidx.compose.material.icons.filled.GridView
-import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.PhotoLibrary
-import androidx.compose.material.icons.filled.SelectAll
+import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -86,6 +83,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import com.obscura.gallery.ui.designsystem.ObscuraIcons
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
@@ -140,7 +139,6 @@ fun GalleryScreen(
     val gridState = rememberLazyGridState()
 
     var showDebugLogsDialog by remember { mutableStateOf(false) }
-    var showAddMenu by remember { mutableStateOf(false) }
     var showSortMenu by remember { mutableStateOf(false) }
     var showGridMenu by remember { mutableStateOf(false) }
     var showMoveAlbumDialog by remember { mutableStateOf(false) }
@@ -211,9 +209,10 @@ fun GalleryScreen(
                             enabled = mediaList.isNotEmpty()
                         ) {
                             Icon(
-                                imageVector = Icons.Default.SelectAll,
+                                imageVector = ObscuraIcons.SelectAll,
                                 contentDescription = "Toggle select all",
-                                tint = MaterialTheme.colorScheme.onBackground
+                                tint = MaterialTheme.colorScheme.onBackground,
+                                modifier = Modifier.size(20.dp)
                             )
                         }
                         IconButton(
@@ -221,9 +220,10 @@ fun GalleryScreen(
                             enabled = selectedMediaIds.isNotEmpty()
                         ) {
                             Icon(
-                                imageVector = Icons.Default.Favorite,
+                                imageVector = ObscuraIcons.HeartFilled,
                                 contentDescription = "Favorite selected",
-                                tint = MaterialTheme.colorScheme.onBackground
+                                tint = MaterialTheme.colorScheme.onBackground,
+                                modifier = Modifier.size(20.dp)
                             )
                         }
                         IconButton(
@@ -231,9 +231,10 @@ fun GalleryScreen(
                             enabled = selectedMediaIds.isNotEmpty()
                         ) {
                             Icon(
-                                imageVector = Icons.AutoMirrored.Filled.DriveFileMove,
+                                imageVector = ObscuraIcons.FolderMove,
                                 contentDescription = "Move to album",
-                                tint = MaterialTheme.colorScheme.onBackground
+                                tint = MaterialTheme.colorScheme.onBackground,
+                                modifier = Modifier.size(20.dp)
                             )
                         }
                         IconButton(
@@ -241,9 +242,10 @@ fun GalleryScreen(
                             enabled = selectedMediaIds.isNotEmpty()
                         ) {
                             Icon(
-                                imageVector = Icons.Default.Delete,
+                                imageVector = ObscuraIcons.Trash,
                                 contentDescription = "Move to Recently deleted",
-                                tint = if (selectedMediaIds.isNotEmpty()) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+                                tint = if (selectedMediaIds.isNotEmpty()) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(20.dp)
                             )
                         }
                         TextButton(onClick = { viewModel.clearSelection() }) {
@@ -253,7 +255,7 @@ fun GalleryScreen(
                         if (BuildConfig.DEBUG) {
                             IconButton(onClick = { showDebugLogsDialog = true }) {
                                 Icon(
-                                    imageVector = Icons.Default.BugReport,
+                                    imageVector = Icons.Rounded.BugReport,
                                     contentDescription = "Debug logs",
                                     tint = MaterialTheme.colorScheme.primary
                                 )
@@ -264,9 +266,10 @@ fun GalleryScreen(
                         Box {
                             IconButton(onClick = { showGridMenu = true }) {
                                 Icon(
-                                    imageVector = Icons.Default.GridView,
+                                    imageVector = ObscuraIcons.Grid,
                                     contentDescription = "Grid columns",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp)
                                 )
                             }
                             DropdownMenu(
@@ -295,9 +298,10 @@ fun GalleryScreen(
                         Box {
                             IconButton(onClick = { showSortMenu = true }) {
                                 Icon(
-                                    imageVector = Icons.AutoMirrored.Filled.Sort,
+                                    imageVector = ObscuraIcons.Sort,
                                     contentDescription = "Sort order",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp)
                                 )
                             }
                             DropdownMenu(
@@ -322,61 +326,15 @@ fun GalleryScreen(
                             }
                         }
 
-                        // Import / Capture Menu
-                        Box {
-                            IconButton(onClick = { showAddMenu = true }) {
-                                Icon(
-                                    imageVector = Icons.Default.Add,
-                                    contentDescription = "Add media",
-                                    tint = MaterialTheme.colorScheme.onBackground
-                                )
-                            }
-                            DropdownMenu(
-                                expanded = showAddMenu,
-                                onDismissRequest = { showAddMenu = false },
-                                modifier = Modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                            ) {
-                                DropdownMenuItem(
-                                    text = { Text("Take photo or video") },
-                                    leadingIcon = {
-                                        Icon(Icons.Default.CameraAlt, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                                    },
-                                    onClick = {
-                                        showAddMenu = false
-                                        onLaunchCamera()
-                                    }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("Import from gallery") },
-                                    leadingIcon = {
-                                        Icon(Icons.Default.PhotoLibrary, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                                    },
-                                    onClick = {
-                                        showAddMenu = false
-                                        onLaunchPicker()
-                                    }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("Choose from files") },
-                                    leadingIcon = {
-                                        Icon(Icons.Default.Folder, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                                    },
-                                    onClick = {
-                                        showAddMenu = false
-                                        onLaunchDocPicker()
-                                    }
-                                )
-                            }
-                        }
-
                         IconButton(onClick = {
                             viewModel.lockVault()
                             onLockRequested()
                         }) {
                             Icon(
-                                imageVector = Icons.Default.Lock,
+                                imageVector = ObscuraIcons.Lock,
                                 contentDescription = "Lock vault",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(20.dp)
                             )
                         }
                     }
@@ -433,7 +391,7 @@ fun GalleryScreen(
                                 modifier = Modifier.size(32.dp)
                             ) {
                                 Icon(
-                                    Icons.Default.Close,
+                                    ObscuraIcons.Close,
                                     contentDescription = "Dismiss",
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.size(16.dp)
@@ -444,7 +402,11 @@ fun GalleryScreen(
                 }
             }
 
-            if (isImporting) {
+            AnimatedVisibility(
+                visible = isImporting,
+                enter = fadeIn() + expandVertically(),
+                exit = fadeOut() + shrinkVertically()
+            ) {
                 Surface(
                     color = MaterialTheme.colorScheme.surfaceContainer,
                     modifier = Modifier.fillMaxWidth()
@@ -605,14 +567,27 @@ fun GalleryScreen(
 
                             items(section.items, key = { it.id }) { item ->
                                 val isSelected = selectedMediaIds.contains(item.id)
+                                val tileScale by animateFloatAsState(
+                                    targetValue = if (isSelected) 0.90f else 1f,
+                                    animationSpec = spring(
+                                        dampingRatio = Spring.DampingRatioMediumBouncy,
+                                        stiffness = Spring.StiffnessMedium
+                                    ),
+                                    label = "tileScale"
+                                )
 
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .aspectRatio(1f)
+                                        .animateItemPlacement()
+                                        .graphicsLayer {
+                                            scaleX = tileScale
+                                            scaleY = tileScale
+                                        }
                                         .clip(PhotoTileShape)
                                         .border(
-                                            width = if (isSelected) 3.dp else 0.dp,
+                                            width = if (isSelected) 2.5.dp else 0.dp,
                                             color = if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent,
                                             shape = PhotoTileShape
                                         )
@@ -644,33 +619,46 @@ fun GalleryScreen(
 
                                     if (item.isFavorite) {
                                         Icon(
-                                            imageVector = Icons.Default.Favorite,
+                                            imageVector = ObscuraIcons.HeartFilled,
                                             contentDescription = "Favorite",
                                             tint = FunctionalFavoriteDark,
                                             modifier = Modifier
                                                 .align(Alignment.TopStart)
                                                 .padding(6.dp)
-                                                .size(15.dp)
+                                                .size(14.dp)
                                         )
                                     }
 
-                                    if (isSelected) {
+                                    androidx.compose.animation.AnimatedVisibility(
+                                        visible = isSelected,
+                                        enter = fadeIn(),
+                                        exit = fadeOut()
+                                    ) {
                                         Box(
                                             modifier = Modifier
                                                 .fillMaxSize()
                                                 .background(Color.Black.copy(alpha = 0.25f))
                                         )
+                                    }
+                                    androidx.compose.animation.AnimatedVisibility(
+                                        visible = isSelected,
+                                        enter = scaleIn(
+                                            spring(dampingRatio = Spring.DampingRatioMediumBouncy)
+                                        ) + fadeIn(),
+                                        exit = scaleOut() + fadeOut(),
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .padding(6.dp)
+                                    ) {
                                         Box(
                                             modifier = Modifier
-                                                .align(Alignment.TopEnd)
-                                                .padding(6.dp)
                                                 .size(20.dp)
                                                 .clip(CircleShape)
                                                 .background(MaterialTheme.colorScheme.primary),
                                             contentAlignment = Alignment.Center
                                         ) {
                                             Icon(
-                                                imageVector = Icons.Default.Check,
+                                                imageVector = ObscuraIcons.Check,
                                                 contentDescription = "Selected",
                                                 tint = MaterialTheme.colorScheme.onPrimary,
                                                 modifier = Modifier.size(13.dp)
@@ -727,7 +715,7 @@ fun GalleryScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(
-                                imageVector = Icons.Default.Folder,
+                                imageVector = ObscuraIcons.Folder,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(20.dp)

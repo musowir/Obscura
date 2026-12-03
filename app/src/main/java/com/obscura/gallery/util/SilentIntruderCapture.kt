@@ -144,14 +144,20 @@ object SilentIntruderCapture {
             handlerThread.quitSafely()
         }
 
-        val bytes = capturedBytes.get()
+        val rawBytes = capturedBytes.get()
+        val normalizedBytes = rawBytes?.let {
+            ImageOrientationUtil.normalizeJpegOrientationIfNeeded(it, "image/jpeg")
+        }
         try {
-            IntruderLogManager.sealIntruderEvent(sealDir, eventsDir, attemptCount, bytes)
+            IntruderLogManager.sealIntruderEvent(sealDir, eventsDir, attemptCount, normalizedBytes)
         } catch (e: Exception) {
             DebugLogger.w("IntruderCam", "Failed sealing intruder event: ${e.message}")
         } finally {
-            if (bytes != null) {
-                SecureMemory.wipe(bytes)
+            if (rawBytes != null) {
+                SecureMemory.wipe(rawBytes)
+            }
+            if (normalizedBytes != null && normalizedBytes !== rawBytes) {
+                SecureMemory.wipe(normalizedBytes)
             }
         }
     }

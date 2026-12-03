@@ -5,6 +5,12 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -24,24 +30,22 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.Apps
-import androidx.compose.material.icons.filled.Backup
-import androidx.compose.material.icons.filled.BugReport
-import androidx.compose.material.icons.filled.CameraFront
-import androidx.compose.material.icons.filled.ColorLens
-import androidx.compose.material.icons.filled.Contrast
-import androidx.compose.material.icons.filled.DeleteSweep
-import androidx.compose.material.icons.filled.Fingerprint
-import androidx.compose.material.icons.filled.Key
-import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.Password
-import androidx.compose.material.icons.filled.PhotoFilter
-import androidx.compose.material.icons.filled.Pin
-import androidx.compose.material.icons.filled.Shield
-import androidx.compose.material.icons.filled.Timer
-import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.Apps
+import androidx.compose.material.icons.rounded.Backup
+import androidx.compose.material.icons.rounded.BugReport
+import androidx.compose.material.icons.rounded.CameraFront
+import androidx.compose.material.icons.rounded.ColorLens
+import androidx.compose.material.icons.rounded.Contrast
+import androidx.compose.material.icons.rounded.DeleteSweep
+import androidx.compose.material.icons.rounded.Fingerprint
+import androidx.compose.material.icons.rounded.Key
+import androidx.compose.material.icons.rounded.Password
+import androidx.compose.material.icons.rounded.PhotoFilter
+import androidx.compose.material.icons.rounded.Pin
+import androidx.compose.material.icons.rounded.Timer
+import androidx.compose.material.icons.rounded.VisibilityOff
+import com.obscura.gallery.ui.designsystem.ObscuraIcons
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -169,9 +173,10 @@ fun SettingsScreen(
             ) {
                 IconButton(onClick = onBack) {
                     Icon(
-                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        imageVector = ObscuraIcons.ArrowBack,
                         contentDescription = "Back",
-                        tint = MaterialTheme.colorScheme.onBackground
+                        tint = MaterialTheme.colorScheme.onBackground,
+                        modifier = Modifier.size(21.dp)
                     )
                 }
                 Spacer(modifier = Modifier.width(4.dp))
@@ -200,7 +205,7 @@ fun SettingsScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
-                            imageVector = Icons.Default.Shield,
+                            imageVector = ObscuraIcons.Shield,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(28.dp)
@@ -226,14 +231,14 @@ fun SettingsScreen(
                 SettingsGroupHeader("Security")
                 SettingsGroupContainer {
                     SettingsActionRow(
-                        icon = Icons.Default.Password,
+                        icon = Icons.Rounded.Password,
                         title = "Change vault passcode",
                         description = "Re-wraps the key slot without re-encrypting stored media.",
                         onClick = { showChangePasscodeDialog = true }
                     )
                     GroupDivider()
                     SettingsToggleRow(
-                        icon = Icons.Default.Fingerprint,
+                        icon = Icons.Rounded.Fingerprint,
                         title = "Biometric unlock",
                         description = "Bind vault unlock key to device biometric hardware.",
                         checked = isBiometrics,
@@ -273,14 +278,14 @@ fun SettingsScreen(
                     if (!isDecoy) {
                         GroupDivider()
                         SettingsActionRow(
-                            icon = Icons.Default.Pin,
+                            icon = Icons.Rounded.Pin,
                             title = "Decoy vault passcode",
                             description = "Configure a separate passcode that opens an isolated secondary vault.",
                             onClick = { showDecoyDialog = true }
                         )
                         GroupDivider()
                         SettingsToggleRow(
-                            icon = Icons.Default.CameraFront,
+                            icon = Icons.Rounded.CameraFront,
                             title = "Break-in detection",
                             description = "Captures an encrypted front-camera frame after $breakInThreshold failed attempts.",
                             checked = isBreakInEnabled,
@@ -300,19 +305,25 @@ fun SettingsScreen(
                                 }
                             }
                         )
-                        if (isBreakInEnabled) {
-                            GroupDivider()
-                            SettingsThresholdSelector(
-                                threshold = breakInThreshold,
-                                onSelect = {
-                                    breakInThreshold = it
-                                    preferences.breakInThreshold = it
-                                }
-                            )
+                        AnimatedVisibility(
+                            visible = isBreakInEnabled,
+                            enter = fadeIn() + expandVertically(),
+                            exit = fadeOut() + shrinkVertically()
+                        ) {
+                            Column {
+                                GroupDivider()
+                                SettingsThresholdSelector(
+                                    threshold = breakInThreshold,
+                                    onSelect = {
+                                        breakInThreshold = it
+                                        preferences.breakInThreshold = it
+                                    }
+                                )
+                            }
                         }
                         GroupDivider()
                         SettingsActionRow(
-                            icon = Icons.Default.Key,
+                            icon = Icons.Rounded.Key,
                             title = "Break-in log",
                             description = "Inspect sealed break-in captures encrypted under your primary key.",
                             onClick = onOpenIntruderLogs
@@ -324,7 +335,7 @@ fun SettingsScreen(
                 SettingsGroupHeader("Privacy")
                 SettingsGroupContainer {
                     SettingsToggleRow(
-                        icon = Icons.Default.VisibilityOff,
+                        icon = Icons.Rounded.VisibilityOff,
                         title = "Screen privacy",
                         description = "Hides content in recent apps and blocks system screenshots.",
                         checked = isAntiScreenshot,
@@ -335,7 +346,7 @@ fun SettingsScreen(
                     )
                     GroupDivider()
                     SettingsToggleRow(
-                        icon = Icons.Default.DeleteSweep,
+                        icon = Icons.Rounded.DeleteSweep,
                         title = "Move on import",
                         description = "Ask system to remove original gallery items after verified encryption.",
                         checked = isMoveMode,
@@ -346,7 +357,7 @@ fun SettingsScreen(
                     )
                     GroupDivider()
                     SettingsToggleRow(
-                        icon = Icons.Default.PhotoFilter,
+                        icon = Icons.Rounded.PhotoFilter,
                         title = "Strip metadata on export",
                         description = "Removes EXIF location, camera model, and comments when exporting.",
                         checked = isExifStrip,
@@ -361,7 +372,7 @@ fun SettingsScreen(
                 SettingsGroupHeader("Storage")
                 SettingsGroupContainer {
                     SettingsActionRow(
-                        icon = Icons.Default.Backup,
+                        icon = Icons.Rounded.Backup,
                         title = "Encrypted backup & recovery",
                         description = "Export an authenticated archive with a one-time recovery key or restore.",
                         onClick = onOpenBackupRestore
@@ -372,7 +383,7 @@ fun SettingsScreen(
                 SettingsGroupHeader("Appearance")
                 SettingsGroupContainer {
                     SettingsActionRow(
-                        icon = Icons.Default.Contrast,
+                        icon = Icons.Rounded.Contrast,
                         title = "Theme",
                         description = when (themeMode) {
                             ThemeMode.LIGHT -> "Light"
@@ -385,7 +396,7 @@ fun SettingsScreen(
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                         GroupDivider()
                         SettingsToggleRow(
-                            icon = Icons.Default.ColorLens,
+                            icon = Icons.Rounded.ColorLens,
                             title = "Dynamic color",
                             description = "Adapts palette to your wallpaper colors.",
                             checked = dynamicColor,
@@ -397,7 +408,7 @@ fun SettingsScreen(
 
                     GroupDivider()
                     SettingsActionRow(
-                        icon = Icons.Default.Apps,
+                        icon = Icons.Rounded.Apps,
                         title = "App launcher icon",
                         description = "${currentAlias.displayTitle} — ${currentAlias.subtitle}",
                         onClick = { showAliasDialog = true }
@@ -423,7 +434,7 @@ fun SettingsScreen(
                     if (BuildConfig.DEBUG) {
                         GroupDivider()
                         SettingsActionRow(
-                            icon = Icons.Default.BugReport,
+                            icon = Icons.Rounded.BugReport,
                             title = "Debug logs",
                             description = "Inspect runtime trace logs or save to file.",
                             onClick = { showDebugLogsDialog = true }
@@ -449,7 +460,7 @@ fun SettingsScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
-                            imageVector = Icons.Default.Lock,
+                            imageVector = ObscuraIcons.Lock,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.error,
                             modifier = Modifier.size(22.dp)
@@ -845,7 +856,7 @@ private fun SettingsActionRow(
             )
         }
         Icon(
-            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
             contentDescription = null,
             tint = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -902,7 +913,7 @@ private fun SettingsTimeoutSelector(
     Column(modifier = Modifier.padding(16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(
-                imageVector = Icons.Default.Timer,
+                imageVector = Icons.Rounded.Timer,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.size(22.dp)

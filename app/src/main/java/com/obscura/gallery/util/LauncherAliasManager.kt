@@ -36,12 +36,19 @@ object LauncherAliasManager {
         )
     }
 
+    private const val MANIFEST_NAMESPACE = "com.obscura.gallery"
+
+    internal fun resolveAliasClassName(option: AliasOption): String {
+        return MANIFEST_NAMESPACE + option.componentSuffix
+    }
+
     fun applyAlias(context: Context, target: AliasOption) {
         val pm = context.packageManager
         val packageName = context.packageName
 
-        // Enable target first so the launcher always sees at least one active entry
-        val targetComponent = ComponentName(packageName, packageName + target.componentSuffix)
+        // Enable target first so the launcher always sees at least one active entry.
+        // Activity-alias names resolve against the manifest namespace even when applicationIdSuffix is set.
+        val targetComponent = ComponentName(packageName, resolveAliasClassName(target))
         pm.setComponentEnabledSetting(
             targetComponent,
             PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
@@ -51,7 +58,7 @@ object LauncherAliasManager {
         // Disable all other aliases
         for (option in AliasOption.values()) {
             if (option != target) {
-                val otherComponent = ComponentName(packageName, packageName + option.componentSuffix)
+                val otherComponent = ComponentName(packageName, resolveAliasClassName(option))
                 pm.setComponentEnabledSetting(
                     otherComponent,
                     PackageManager.COMPONENT_ENABLED_STATE_DISABLED,

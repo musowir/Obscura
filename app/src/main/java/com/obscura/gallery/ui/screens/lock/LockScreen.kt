@@ -28,10 +28,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Backspace
-import androidx.compose.material.icons.filled.Fingerprint
-import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material.icons.automirrored.rounded.Backspace
+import androidx.compose.material.icons.rounded.Fingerprint
+import androidx.compose.material.icons.rounded.Warning
+import com.obscura.gallery.ui.designsystem.ObscuraIcons
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -100,7 +100,7 @@ fun LockScreen(
     preferences: VaultPreferences,
     repository: VaultRepository,
     onUnlocked: () -> Unit,
-    onBiometricRequest: (onCancelled: () -> Unit, onKeyLost: () -> Unit) -> Unit,
+    onBiometricRequest: (onAuthenticated: (ByteArray) -> Unit, onCancelled: () -> Unit, onKeyLost: () -> Unit) -> Unit,
     onBiometricEnroll: (ByteArray, (Boolean) -> Unit) -> Unit = { _, done -> done(false) },
     modifier: Modifier = Modifier
 ) {
@@ -154,11 +154,31 @@ fun LockScreen(
 
     val shakeOffset = remember { Animatable(0f) }
 
+    fun triggerBiometricUnlock(rawVmk: ByteArray) {
+        if (isUnlocking) {
+            SecureMemory.wipe(rawVmk)
+            return
+        }
+        isProcessing = true
+        attemptLimiter.recordSuccessfulUnlock()
+        haptics.onVaultUnlockSuccess()
+        isUnlocking = true
+        scope.launch {
+            if (!reducedMotion) delay(500L)
+            VaultSession.unlock(rawVmk, isDecoy = false)
+            withContext(kotlinx.coroutines.NonCancellable) {
+                repository.loadCatalog(isDecoy = false)
+            }
+            onUnlocked()
+        }
+    }
+
     // Auto-trigger biometric prompt if enabled and not locked out
     LaunchedEffect(Unit) {
         if (hasBiometrics && lockoutRemainingSeconds <= 0 && !showKeypad) {
             delay(200)
             onBiometricRequest(
+                ::triggerBiometricUnlock,
                 { showKeypad = true },
                 { isVaultKeyLost = true }
             )
@@ -371,7 +391,10 @@ fun LockScreen(
                 verticalArrangement = Arrangement.Center,
                 modifier = Modifier.padding(horizontal = 24.dp)
             ) {
-                ApertureIrisIndicator(digitsCount = 0, state = apertureState)
+                ApertureIrisIndicator(
+                    digitsCount = if (isUnlocking) 6 else 0,
+                    state = apertureState
+                )
 
                 Spacer(modifier = Modifier.height(28.dp))
 
@@ -401,6 +424,7 @@ fun LockScreen(
                 IconButton(
                     onClick = {
                         onBiometricRequest(
+                            ::triggerBiometricUnlock,
                             { showKeypad = true },
                             { isVaultKeyLost = true }
                         )
@@ -411,7 +435,7 @@ fun LockScreen(
                         .background(MaterialTheme.colorScheme.surfaceContainerHigh)
                 ) {
                     Icon(
-                        imageVector = Icons.Default.Fingerprint,
+                        imageVector = Icons.Rounded.Fingerprint,
                         contentDescription = "Unlock with biometric credentials",
                         tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(36.dp)
@@ -592,6 +616,7 @@ fun LockScreen(
                         onBiometric = if (hasBiometrics) {
                             {
                                 onBiometricRequest(
+                                    ::triggerBiometricUnlock,
                                     { showKeypad = true },
                                     { isVaultKeyLost = true }
                                 )
@@ -637,10 +662,10 @@ private fun LockedOutView(
         verticalArrangement = Arrangement.Center
     ) {
         Icon(
-            imageVector = Icons.Default.Lock,
+            imageVector = ObscuraIcons.Lock,
             contentDescription = null,
             tint = MaterialTheme.colorScheme.error,
-            modifier = Modifier.size(56.dp)
+            modifier = Modifier.size(52.dp)
         )
 
         Spacer(modifier = Modifier.height(20.dp))
@@ -681,7 +706,7 @@ private fun VaultKeyLostView(
         verticalArrangement = Arrangement.Center
     ) {
         Icon(
-            imageVector = Icons.Default.Warning,
+            imageVector = Icons.Rounded.Warning,
             contentDescription = null,
             tint = MaterialTheme.colorScheme.error,
             modifier = Modifier.size(56.dp)
@@ -761,7 +786,7 @@ private fun KeypadGrid(
                         'B' -> {
                             if (onBiometric != null) {
                                 KeypadIconButton(
-                                    icon = Icons.Default.Fingerprint,
+                                    icon = Icons.Rounded.Fingerprint,
                                     onClick = onBiometric
                                 )
                             } else {
@@ -771,7 +796,7 @@ private fun KeypadGrid(
                         '<' -> {
                             if (enteredPinLength > 0) {
                                 KeypadIconButton(
-                                    icon = Icons.AutoMirrored.Filled.Backspace,
+                                    icon = Icons.AutoMirrored.Rounded.Backspace,
                                     onClick = onDelete
                                 )
                             } else {

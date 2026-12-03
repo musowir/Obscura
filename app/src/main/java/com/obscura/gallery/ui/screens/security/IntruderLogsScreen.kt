@@ -1,7 +1,7 @@
 package com.obscura.gallery.ui.screens.security
 
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
+import com.obscura.gallery.util.ImageOrientationUtil
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -22,10 +22,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.CameraFront
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.rounded.CameraFront
+import androidx.compose.material.icons.rounded.DeleteSweep
+import com.obscura.gallery.ui.designsystem.ObscuraIcons
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -95,9 +94,10 @@ fun IntruderLogsScreen(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         IconButton(onClick = onBack) {
                             Icon(
-                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                imageVector = ObscuraIcons.ArrowBack,
                                 contentDescription = "Back",
-                                tint = MaterialTheme.colorScheme.onBackground
+                                tint = MaterialTheme.colorScheme.onBackground,
+                                modifier = Modifier.size(21.dp)
                             )
                         }
                         Spacer(modifier = Modifier.width(4.dp))
@@ -110,7 +110,7 @@ fun IntruderLogsScreen(
                     if (events.isNotEmpty()) {
                         IconButton(onClick = { showClearConfirm = true }) {
                             Icon(
-                                imageVector = Icons.Default.DeleteSweep,
+                                imageVector = Icons.Rounded.DeleteSweep,
                                 contentDescription = "Clear all logs",
                                 tint = MaterialTheme.colorScheme.error
                             )
@@ -141,7 +141,7 @@ fun IntruderLogsScreen(
                 ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Icon(
-                            imageVector = Icons.Default.CameraFront,
+                            imageVector = Icons.Rounded.CameraFront,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(44.dp)
@@ -171,7 +171,7 @@ fun IntruderLogsScreen(
                 ) {
                     items(events, key = { it.id }) { event ->
                         val bmp: Bitmap? = remember(event.id) {
-                            event.photoBytes?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
+                            event.photoBytes?.let { ImageOrientationUtil.decodeOrientedBitmap(it) }
                         }
 
                         Surface(
@@ -203,7 +203,7 @@ fun IntruderLogsScreen(
                                         )
                                     } else {
                                         Icon(
-                                            imageVector = Icons.Default.CameraFront,
+                                            imageVector = Icons.Rounded.CameraFront,
                                             contentDescription = null,
                                             tint = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
@@ -243,9 +243,10 @@ fun IntruderLogsScreen(
                                     }
                                 }) {
                                     Icon(
-                                        imageVector = Icons.Default.Delete,
+                                        imageVector = ObscuraIcons.Trash,
                                         contentDescription = "Delete event",
-                                        tint = MaterialTheme.colorScheme.error
+                                        tint = MaterialTheme.colorScheme.error,
+                                        modifier = Modifier.size(20.dp)
                                     )
                                 }
                             }
@@ -258,7 +259,7 @@ fun IntruderLogsScreen(
         if (selectedEvent != null) {
             val evt = selectedEvent!!
             val bmp: Bitmap? = remember(evt.id) {
-                evt.photoBytes?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
+                evt.photoBytes?.let { ImageOrientationUtil.decodeOrientedBitmap(it) }
             }
             AlertDialog(
                 onDismissRequest = { selectedEvent = null },

@@ -1,6 +1,7 @@
 package com.obscura.gallery.ui.screens.albums
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -22,14 +23,6 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.filled.Folder
-import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -66,9 +59,11 @@ import com.obscura.gallery.ui.components.EncryptedThumbnail
 import com.obscura.gallery.ui.designsystem.AlbumTileShape
 import com.obscura.gallery.ui.designsystem.ControlShape
 import com.obscura.gallery.ui.designsystem.FunctionalFavoriteDark
+import com.obscura.gallery.ui.designsystem.ObscuraIcons
 import com.obscura.gallery.ui.designsystem.TabularFigures
 import kotlinx.coroutines.launch
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun AlbumsScreen(
     repository: VaultRepository,
@@ -117,8 +112,9 @@ fun AlbumsScreen(
 
             FilledTonalIconButton(onClick = { showCreateDialog = true }) {
                 Icon(
-                    imageVector = Icons.Default.Add,
-                    contentDescription = "New album"
+                    imageVector = ObscuraIcons.Add,
+                    contentDescription = "New album",
+                    modifier = Modifier.size(20.dp)
                 )
             }
         }
@@ -172,10 +168,10 @@ fun AlbumsScreen(
                                     )
                                 } else {
                                     Icon(
-                                        imageVector = Icons.Default.Folder,
+                                        imageVector = ObscuraIcons.Folder,
                                         contentDescription = null,
                                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(30.dp)
+                                        modifier = Modifier.size(28.dp)
                                     )
                                 }
                             }
@@ -219,6 +215,7 @@ fun AlbumsScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .animateItemPlacement()
                         .clickable { onAlbumClick(album) }
                 ) {
                     Box(
@@ -249,9 +246,9 @@ fun AlbumsScreen(
                         } else {
                             Icon(
                                 imageVector = when {
-                                    isFav -> Icons.Default.Favorite
-                                    isTrash -> Icons.Default.DeleteOutline
-                                    else -> Icons.Default.Folder
+                                    isFav -> ObscuraIcons.HeartFilled
+                                    isTrash -> ObscuraIcons.Trash
+                                    else -> ObscuraIcons.Folder
                                 },
                                 contentDescription = null,
                                 tint = when {
@@ -259,7 +256,7 @@ fun AlbumsScreen(
                                     isTrash -> MaterialTheme.colorScheme.error
                                     else -> MaterialTheme.colorScheme.onSurfaceVariant
                                 },
-                                modifier = Modifier.size(36.dp)
+                                modifier = Modifier.size(32.dp)
                             )
                         }
 
@@ -274,7 +271,7 @@ fun AlbumsScreen(
                                     modifier = Modifier.size(32.dp)
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Default.MoreVert,
+                                        imageVector = ObscuraIcons.MoreVert,
                                         contentDescription = "Album options",
                                         tint = if (coverMedia != null) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.size(18.dp)
@@ -286,7 +283,7 @@ fun AlbumsScreen(
                                 ) {
                                     DropdownMenuItem(
                                         text = { Text("Rename") },
-                                        leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null) },
+                                        leadingIcon = { Icon(ObscuraIcons.Edit, contentDescription = null, modifier = Modifier.size(18.dp)) },
                                         onClick = {
                                             showAlbumMenu = false
                                             renameDraft = album.name
@@ -297,9 +294,10 @@ fun AlbumsScreen(
                                         text = { Text("Delete", color = MaterialTheme.colorScheme.error) },
                                         leadingIcon = {
                                             Icon(
-                                                Icons.Default.Delete,
+                                                ObscuraIcons.Trash,
                                                 contentDescription = null,
-                                                tint = MaterialTheme.colorScheme.error
+                                                tint = MaterialTheme.colorScheme.error,
+                                                modifier = Modifier.size(18.dp)
                                             )
                                         },
                                         onClick = {

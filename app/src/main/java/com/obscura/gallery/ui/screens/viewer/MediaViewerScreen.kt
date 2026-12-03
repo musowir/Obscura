@@ -10,6 +10,9 @@ import android.view.TextureView
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -50,19 +53,14 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.DriveFileMove
-import androidx.compose.material.icons.automirrored.filled.VolumeOff
-import androidx.compose.material.icons.automirrored.filled.VolumeUp
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.filled.FavoriteBorder
-import androidx.compose.material.icons.filled.FileUpload
-import androidx.compose.material.icons.filled.Folder
-import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.Pause
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.RestoreFromTrash
+import androidx.compose.material.icons.automirrored.rounded.VolumeOff
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.RestoreFromTrash
+import androidx.compose.material.icons.rounded.Slideshow
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PhotoLibrary
@@ -119,6 +117,7 @@ import com.obscura.gallery.data.model.EncryptedMedia
 import com.obscura.gallery.data.model.VaultSession
 import com.obscura.gallery.data.repository.VaultRepository
 import com.obscura.gallery.ui.designsystem.FunctionalFavoriteDark
+import com.obscura.gallery.ui.designsystem.ObscuraIcons
 import com.obscura.gallery.ui.designsystem.TabularFigures
 import com.obscura.gallery.ui.designsystem.TrueDarkBackground
 import com.obscura.gallery.util.DebugLogger
@@ -175,7 +174,7 @@ fun MediaViewerScreen(
     var showOverflowMenu by remember { mutableStateOf(false) }
     var isSlideshowActive by remember { mutableStateOf(false) }
     var isCurrentZoomed by remember { mutableStateOf(false) }
-    var dismissDragOffsetY by remember { mutableFloatStateOf(0f) }
+    val dismissDragOffsetY = remember { Animatable(0f) }
 
     LaunchedEffect(pagerState.currentPage) {
         isCurrentZoomed = false
@@ -233,32 +232,57 @@ fun MediaViewerScreen(
         }
     }
 
-    val swipeAlpha = (1f - (dismissDragOffsetY.coerceAtLeast(0f) / 480f)).coerceIn(0.25f, 1f)
+    val dragY = dismissDragOffsetY.value
+    val swipeAlpha = (1f - (dragY.coerceAtLeast(0f) / 480f)).coerceIn(0.25f, 1f)
 
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(TrueDarkBackground.copy(alpha = swipeAlpha))
             .graphicsLayer {
-                translationY = dismissDragOffsetY.coerceAtLeast(0f)
+                translationY = dragY.coerceAtLeast(0f)
                 alpha = swipeAlpha
             }
             .pointerInput(isCurrentZoomed) {
                 if (!isCurrentZoomed) {
                     detectVerticalDragGestures(
                         onDragEnd = {
+                            val currentOffset = dismissDragOffsetY.value
                             when {
-                                dismissDragOffsetY > 200f -> onBack()
-                                dismissDragOffsetY < -140f -> {
-                                    dismissDragOffsetY = 0f
+                                currentOffset > 200f -> onBack()
+                                currentOffset < -140f -> {
+                                    scope.launch { dismissDragOffsetY.snapTo(0f) }
                                     showMetadataSheet = true
                                 }
-                                else -> dismissDragOffsetY = 0f
+                                else -> {
+                                    scope.launch {
+                                        dismissDragOffsetY.animateTo(
+                                            targetValue = 0f,
+                                            animationSpec = spring(
+                                                dampingRatio = Spring.DampingRatioMediumBouncy,
+                                                stiffness = Spring.StiffnessMediumLow
+                                            )
+                                        )
+                                    }
+                                }
                             }
                         },
-                        onDragCancel = { dismissDragOffsetY = 0f },
+                        onDragCancel = {
+                            scope.launch {
+                                dismissDragOffsetY.animateTo(
+                                    targetValue = 0f,
+                                    animationSpec = spring(
+                                        dampingRatio = Spring.DampingRatioMediumBouncy,
+                                        stiffness = Spring.StiffnessMediumLow
+                                    )
+                                )
+                            }
+                        },
                         onVerticalDrag = { _, dragAmount ->
-                            dismissDragOffsetY = (dismissDragOffsetY + dragAmount).coerceIn(-300f, 520f)
+                            scope.launch {
+                                val next = (dismissDragOffsetY.value + dragAmount).coerceIn(-300f, 520f)
+                                dismissDragOffsetY.snapTo(next)
+                            }
                         }
                     )
                 }
@@ -326,9 +350,10 @@ fun MediaViewerScreen(
                     ) {
                         IconButton(onClick = onBack) {
                             Icon(
-                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                imageVector = ObscuraIcons.ArrowBack,
                                 contentDescription = "Back",
-                                tint = Color.White
+                                tint = Color.White,
+                                modifier = Modifier.size(22.dp)
                             )
                         }
 
@@ -359,7 +384,7 @@ fun MediaViewerScreen(
                                     if (nextState) showHud = false
                                 }) {
                                     Icon(
-                                        imageVector = if (isSlideshowActive) Icons.Default.Pause else Icons.Rounded.Slideshow,
+                                        imageVector = if (isSlideshowActive) Icons.Rounded.Pause else Icons.Rounded.Slideshow,
                                         contentDescription = if (isSlideshowActive) "Pause slideshow" else "Start slideshow",
                                         tint = if (isSlideshowActive) MaterialTheme.colorScheme.primary else Color.White
                                     )
@@ -367,9 +392,10 @@ fun MediaViewerScreen(
                             }
                             IconButton(onClick = { showMetadataSheet = true }) {
                                 Icon(
-                                    imageVector = Icons.Default.Info,
+                                    imageVector = ObscuraIcons.Info,
                                     contentDescription = "Details",
-                                    tint = Color.White
+                                    tint = Color.White,
+                                    modifier = Modifier.size(21.dp)
                                 )
                             }
                             if (currentMedia.deletedAt == null &&
@@ -471,7 +497,7 @@ fun MediaViewerScreen(
                                 }
                             }) {
                                 Icon(
-                                    imageVector = Icons.Default.RestoreFromTrash,
+                                    imageVector = Icons.Rounded.RestoreFromTrash,
                                     contentDescription = "Restore",
                                     tint = MaterialTheme.colorScheme.primary
                                 )
@@ -484,9 +510,10 @@ fun MediaViewerScreen(
                                 }
                             }) {
                                 Icon(
-                                    imageVector = if (currentMedia.isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                                    imageVector = if (currentMedia.isFavorite) ObscuraIcons.HeartFilled else ObscuraIcons.HeartOutline,
                                     contentDescription = "Favorite",
-                                    tint = if (currentMedia.isFavorite) FunctionalFavoriteDark else Color.White
+                                    tint = if (currentMedia.isFavorite) FunctionalFavoriteDark else Color.White,
+                                    modifier = Modifier.size(22.dp)
                                 )
                             }
 
@@ -497,9 +524,10 @@ fun MediaViewerScreen(
                                     onEdit(currentMedia)
                                 }) {
                                     Icon(
-                                        imageVector = Icons.Rounded.Edit,
+                                        imageVector = ObscuraIcons.Edit,
                                         contentDescription = "Edit photo",
-                                        tint = Color.White
+                                        tint = Color.White,
+                                        modifier = Modifier.size(21.dp)
                                     )
                                 }
                             }
@@ -507,9 +535,10 @@ fun MediaViewerScreen(
                             // Move to Album
                             IconButton(onClick = { showAlbumPicker = true }) {
                                 Icon(
-                                    imageVector = Icons.AutoMirrored.Filled.DriveFileMove,
+                                    imageVector = ObscuraIcons.FolderMove,
                                     contentDescription = "Move to album",
-                                    tint = Color.White
+                                    tint = Color.White,
+                                    modifier = Modifier.size(21.dp)
                                 )
                             }
 
@@ -524,9 +553,10 @@ fun MediaViewerScreen(
                                 exportLauncher.launch("obscura_${System.currentTimeMillis()}.$extension")
                             }) {
                                 Icon(
-                                    imageVector = Icons.Default.FileUpload,
+                                    imageVector = ObscuraIcons.Export,
                                     contentDescription = "Export",
-                                    tint = Color.White
+                                    tint = Color.White,
+                                    modifier = Modifier.size(21.dp)
                                 )
                             }
                         }
@@ -534,9 +564,10 @@ fun MediaViewerScreen(
                         // Soft delete or delete forever
                         IconButton(onClick = { showDeleteConfirm = true }) {
                             Icon(
-                                imageVector = Icons.Default.Delete,
+                                imageVector = ObscuraIcons.Trash,
                                 contentDescription = if (currentMedia.deletedAt != null) "Delete forever" else "Delete",
-                                tint = MaterialTheme.colorScheme.error
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(21.dp)
                             )
                         }
                     }
@@ -570,7 +601,7 @@ fun MediaViewerScreen(
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Default.Pause,
+                            imageVector = Icons.Rounded.Pause,
                             contentDescription = "Pause slideshow",
                             tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(16.dp)
@@ -629,7 +660,7 @@ fun MediaViewerScreen(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Default.Folder,
+                                        imageVector = ObscuraIcons.Folder,
                                         contentDescription = null,
                                         tint = MaterialTheme.colorScheme.primary,
                                         modifier = Modifier.size(20.dp)
@@ -1043,7 +1074,7 @@ private fun EncryptedVideoPage(
                                 .background(Color.Black.copy(alpha = 0.6f))
                         ) {
                             Icon(
-                                imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                                imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                                 contentDescription = if (isPlaying) "Pause" else "Play",
                                 tint = Color.White,
                                 modifier = Modifier.size(36.dp)
@@ -1101,7 +1132,7 @@ private fun EncryptedVideoPage(
                                 modifier = Modifier.size(36.dp)
                             ) {
                                 Icon(
-                                    imageVector = if (isMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
+                                    imageVector = if (isMuted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
                                     contentDescription = if (isMuted) "Unmute" else "Mute",
                                     tint = Color.White,
                                     modifier = Modifier.size(18.dp)

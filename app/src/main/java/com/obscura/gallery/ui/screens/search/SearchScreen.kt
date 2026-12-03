@@ -1,5 +1,11 @@
 package com.obscura.gallery.ui.screens.search
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -21,10 +27,7 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.StickyNote2
-import androidx.compose.material.icons.filled.Clear
-import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.filled.FilterList
-import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -47,6 +50,8 @@ import com.obscura.gallery.data.repository.VaultRepository
 import com.obscura.gallery.ui.components.EncryptedThumbnail
 import com.obscura.gallery.ui.designsystem.ControlShape
 import com.obscura.gallery.ui.designsystem.FunctionalFavoriteDark
+import com.obscura.gallery.ui.designsystem.ObscuraIcons
+import com.obscura.gallery.ui.designsystem.ObscuraMotion
 import com.obscura.gallery.ui.designsystem.PhotoTileShape
 import com.obscura.gallery.ui.designsystem.TabularFigures
 import java.text.SimpleDateFormat
@@ -65,6 +70,7 @@ enum class SearchFilter(val label: String) {
     PNG("PNG")
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun SearchScreen(
     repository: VaultRepository,
@@ -143,12 +149,12 @@ fun SearchScreen(
                 onValueChange = { searchQuery = it },
                 placeholder = { Text("Notes, #tags, month, 4K, portrait...") },
                 leadingIcon = {
-                    Icon(Icons.Default.Search, contentDescription = null)
+                    Icon(ObscuraIcons.Search, contentDescription = null, modifier = Modifier.size(20.dp))
                 },
                 trailingIcon = {
                     if (searchQuery.isNotEmpty()) {
                         IconButton(onClick = { searchQuery = "" }) {
-                            Icon(Icons.Default.Clear, contentDescription = "Clear")
+                            Icon(ObscuraIcons.Close, contentDescription = "Clear", modifier = Modifier.size(18.dp))
                         }
                     }
                 },
@@ -180,70 +186,79 @@ fun SearchScreen(
             )
         }
 
-        if (filteredList.isEmpty()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(bottom = 96.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Icon(
-                        imageVector = Icons.Default.FilterList,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(44.dp)
-                    )
-                    Spacer(modifier = Modifier.height(12.dp))
-                    Text(
-                        text = if (mediaList.isEmpty()) "Your vault is empty" else "No matching items",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-        } else {
-            LazyVerticalGrid(
-                columns = GridCells.Fixed(3),
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = 4.dp, end = 4.dp, top = 4.dp, bottom = 112.dp),
-                horizontalArrangement = Arrangement.spacedBy(3.dp),
-                verticalArrangement = Arrangement.spacedBy(3.dp)
-            ) {
-                items(filteredList, key = { it.id }) { item ->
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .aspectRatio(1f)
-                            .clip(PhotoTileShape)
-                            .clickable { onPhotoClick(item, filteredList) }
-                    ) {
-                        EncryptedThumbnail(
-                            media = item,
-                            repository = repository,
-                            modifier = Modifier.fillMaxSize()
+        AnimatedContent(
+            targetState = filteredList.isEmpty(),
+            transitionSpec = {
+                fadeIn(tween(ObscuraMotion.DurationShort)) togetherWith fadeOut(tween(ObscuraMotion.DurationShort))
+            },
+            label = "SearchResultState"
+        ) { isEmpty ->
+            if (isEmpty) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(bottom = 96.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Icon(
+                            imageVector = Icons.Rounded.Tune,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(44.dp)
                         )
-                        if (item.notes.isNotEmpty() || item.tags.isNotEmpty()) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.StickyNote2,
-                                contentDescription = null,
-                                tint = Color.White.copy(alpha = 0.85f),
-                                modifier = Modifier
-                                    .align(Alignment.BottomStart)
-                                    .padding(6.dp)
-                                    .size(14.dp)
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Text(
+                            text = if (mediaList.isEmpty()) "Your vault is empty" else "No matching items",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            } else {
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(3),
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(start = 4.dp, end = 4.dp, top = 4.dp, bottom = 112.dp),
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    items(filteredList, key = { it.id }) { item ->
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .aspectRatio(1f)
+                                .animateItemPlacement()
+                                .clip(PhotoTileShape)
+                                .clickable { onPhotoClick(item, filteredList) }
+                        ) {
+                            EncryptedThumbnail(
+                                media = item,
+                                repository = repository,
+                                modifier = Modifier.fillMaxSize()
                             )
-                        }
-                        if (item.isFavorite) {
-                            Icon(
-                                imageVector = Icons.Default.Favorite,
-                                contentDescription = null,
-                                tint = FunctionalFavoriteDark,
-                                modifier = Modifier
-                                    .align(Alignment.TopStart)
-                                    .padding(6.dp)
-                                    .size(14.dp)
-                            )
+                            if (item.notes.isNotEmpty() || item.tags.isNotEmpty()) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.StickyNote2,
+                                    contentDescription = null,
+                                    tint = Color.White.copy(alpha = 0.85f),
+                                    modifier = Modifier
+                                        .align(Alignment.BottomStart)
+                                        .padding(6.dp)
+                                        .size(14.dp)
+                                )
+                            }
+                            if (item.isFavorite) {
+                                Icon(
+                                    imageVector = ObscuraIcons.HeartFilled,
+                                    contentDescription = null,
+                                    tint = FunctionalFavoriteDark,
+                                    modifier = Modifier
+                                        .align(Alignment.TopStart)
+                                        .padding(6.dp)
+                                        .size(14.dp)
+                                )
+                            }
                         }
                     }
                 }

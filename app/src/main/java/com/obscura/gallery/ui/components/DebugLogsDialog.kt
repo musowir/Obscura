@@ -17,10 +17,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Refresh
+import com.obscura.gallery.ui.designsystem.ObscuraIcons
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -99,10 +99,10 @@ fun DebugLogsDialog(
                         logText = DebugLogger.getLogs()
                         onShowMessage("Logs refreshed")
                     }) {
-                        Icon(Icons.Default.Refresh, contentDescription = "Refresh", tint = PearlBlue)
+                        Icon(Icons.Rounded.Refresh, contentDescription = "Refresh", tint = PearlBlue)
                     }
                     IconButton(onClick = onDismiss) {
-                        Icon(Icons.Default.Close, contentDescription = "Close", tint = SlateMuted)
+                        Icon(ObscuraIcons.Close, contentDescription = "Close", tint = SlateMuted, modifier = Modifier.size(20.dp))
                     }
                 }
             }
@@ -154,7 +154,7 @@ fun DebugLogsDialog(
                         shape = RoundedCornerShape(8.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Default.ContentCopy,
+                            imageVector = Icons.Rounded.ContentCopy,
                             contentDescription = null,
                             modifier = Modifier.size(16.dp),
                             tint = PearlWhite
@@ -173,7 +173,7 @@ fun DebugLogsDialog(
                         shape = RoundedCornerShape(8.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Default.Download,
+                            imageVector = Icons.Rounded.Download,
                             contentDescription = null,
                             modifier = Modifier.size(16.dp),
                             tint = MidnightCanvas

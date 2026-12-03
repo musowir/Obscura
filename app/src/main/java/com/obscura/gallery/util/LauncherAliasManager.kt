@@ -14,25 +14,69 @@ object LauncherAliasManager {
         val id: String,
         val componentSuffix: String,
         val displayTitle: String,
-        val subtitle: String
+        val subtitle: String,
+        val unlockTitle: String,
+        val biometricSubtitle: String,
+        val biometricPromptSubtitle: String,
+        val passcodeTitle: String,
+        val passcodeSubtitle: String,
+        val setupTitle: String,
+        val confirmSetupTitle: String,
+        val setupSubtitle: String,
+        val lockedOutTitle: String,
+        val keyLostTitle: String,
+        val keyLostBody: String
     ) {
         DEFAULT(
             id = "DEFAULT",
             componentSuffix = ".AliasDefault",
             displayTitle = "Obscura",
-            subtitle = "Standard camera aperture icon"
+            subtitle = "Standard camera aperture icon",
+            unlockTitle = "Unlock Obscura",
+            biometricSubtitle = "Confirm biometric credentials to open vault",
+            biometricPromptSubtitle = "Confirm biometric credentials",
+            passcodeTitle = "Enter passcode",
+            passcodeSubtitle = "Photos are encrypted locally and never leave your device",
+            setupTitle = "Set passcode",
+            confirmSetupTitle = "Confirm passcode",
+            setupSubtitle = "At least 6 characters. Sequence repeats are rejected.",
+            lockedOutTitle = "Temporarily locked",
+            keyLostTitle = "Vault key destroyed",
+            keyLostBody = "The device lock screen was modified or removed, which permanently destroyed the hardware encryption key in Keystore. Unlock with your app passcode or restore from a recovery backup."
         ),
         UTILITY(
             id = "UTILITY",
             componentSuffix = ".AliasUtility",
             displayTitle = "System Tools",
-            subtitle = "Neutral utility sliders icon"
+            subtitle = "Neutral utility sliders icon",
+            unlockTitle = "System Tools",
+            biometricSubtitle = "Verify identity to open configuration",
+            biometricPromptSubtitle = "Verify credentials to continue",
+            passcodeTitle = "System Tools",
+            passcodeSubtitle = "Enter workspace PIN to access tools",
+            setupTitle = "Configure System Tools",
+            confirmSetupTitle = "Confirm workspace PIN",
+            setupSubtitle = "At least 6 characters. Sequence repeats are rejected.",
+            lockedOutTitle = "Access paused",
+            keyLostTitle = "Security key reset",
+            keyLostBody = "Device lock screen changes invalidated stored hardware credentials. Enter your workspace PIN or restore from a recovery archive."
         ),
         STORAGE(
             id = "STORAGE",
             componentSuffix = ".AliasStorage",
             displayTitle = "Local Cache",
-            subtitle = "Neutral folder icon"
+            subtitle = "Neutral folder icon",
+            unlockTitle = "Local Cache",
+            biometricSubtitle = "Verify identity to browse cached files",
+            biometricPromptSubtitle = "Verify credentials to access storage",
+            passcodeTitle = "Local Cache",
+            passcodeSubtitle = "Enter access PIN to view cached storage",
+            setupTitle = "Configure Local Cache",
+            confirmSetupTitle = "Confirm access PIN",
+            setupSubtitle = "At least 6 characters. Sequence repeats are rejected.",
+            lockedOutTitle = "Access paused",
+            keyLostTitle = "Storage key reset",
+            keyLostBody = "Device lock screen changes invalidated stored hardware credentials. Enter your access PIN or restore from a recovery archive."
         )
     }
 

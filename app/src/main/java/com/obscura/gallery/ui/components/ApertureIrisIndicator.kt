@@ -32,6 +32,7 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import com.obscura.gallery.util.LauncherAliasManager
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -49,6 +50,7 @@ enum class ApertureState {
 fun ApertureIrisIndicator(
     digitsCount: Int,
     state: ApertureState = ApertureState.IDLE,
+    aliasOption: LauncherAliasManager.AliasOption = LauncherAliasManager.AliasOption.DEFAULT,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -188,38 +190,110 @@ fun ApertureIrisIndicator(
                 )
             }
 
-            // Inner orbital capsule dots (6 points converging smoothly into ring)
+            // Center glyph (vault orb by default, disguised sliders/folder emblem when launcher alias is disguised)
             if (safeUnlock < 0.4f) {
-                val dotOpacity = (1f - safeUnlock / 0.4f).coerceIn(0f, 1f)
-                val innerOrbR = (ringRadius * (0.62f - safeProgress * 0.14f)).coerceAtLeast(2f)
-                drawCircle(
-                    color = accentColor.copy(alpha = ((0.28f + safeProgress * 0.4f) * dotOpacity).coerceIn(0f, 1f)),
-                    radius = innerOrbR,
-                    center = center,
-                    style = Stroke(width = 1.25.dp.toPx())
-                )
+                val glyphOpacity = (1f - safeUnlock / 0.4f).coerceIn(0f, 1f)
+                when (aliasOption) {
+                    LauncherAliasManager.AliasOption.UTILITY -> {
+                        // Neutral System Tools 3-slider emblem matching ic_launcher_utility
+                        val halfTrack = ringRadius * 0.42f
+                        val barYs = floatArrayOf(
+                            center.y - ringRadius * 0.24f,
+                            center.y,
+                            center.y + ringRadius * 0.24f
+                        )
+                        val knobFracs = floatArrayOf(
+                            -0.25f + safeProgress * 0.50f,
+                            0.35f - safeProgress * 0.55f,
+                            -0.40f + safeProgress * 0.60f
+                        )
+                        for (row in 0 until 3) {
+                            val y = barYs[row]
+                            drawLine(
+                                color = trackColor.copy(alpha = (0.75f * glyphOpacity).coerceIn(0f, 1f)),
+                                start = Offset(center.x - halfTrack, y),
+                                end = Offset(center.x + halfTrack, y),
+                                strokeWidth = 2.6.dp.toPx(),
+                                cap = StrokeCap.Round
+                            )
+                            val knobX = center.x + halfTrack * knobFracs[row]
+                            drawCircle(
+                                color = accentColor.copy(alpha = glyphOpacity),
+                                radius = 4.2.dp.toPx(),
+                                center = Offset(knobX, y)
+                            )
+                        }
+                    }
+                    LauncherAliasManager.AliasOption.STORAGE -> {
+                        // Neutral Local Cache folder emblem matching ic_launcher_storage
+                        val fw = ringRadius * 0.78f * (1f + safeProgress * 0.06f)
+                        val fh = ringRadius * 0.58f * (1f + safeProgress * 0.06f)
+                        val left = center.x - fw / 2f
+                        val right = center.x + fw / 2f
+                        val top = center.y - fh / 2f
+                        val bottom = center.y + fh / 2f
+                        val tabH = fh * 0.22f
+                        val folderBack = Path().apply {
+                            moveTo(left, top)
+                            lineTo(left + fw * 0.38f, top)
+                            lineTo(left + fw * 0.50f, top + tabH)
+                            lineTo(right, top + tabH)
+                            lineTo(right, bottom)
+                            lineTo(left, bottom)
+                            close()
+                        }
+                        drawPath(
+                            path = folderBack,
+                            color = accentColor.copy(alpha = (0.32f * glyphOpacity).coerceIn(0f, 1f))
+                        )
+                        drawPath(
+                            path = folderBack,
+                            color = accentColor.copy(alpha = glyphOpacity),
+                            style = Stroke(
+                                width = 2.2.dp.toPx(),
+                                cap = StrokeCap.Round,
+                                join = StrokeJoin.Round
+                            )
+                        )
+                        drawLine(
+                            color = accentColor.copy(alpha = (0.85f * glyphOpacity).coerceIn(0f, 1f)),
+                            start = Offset(left + fw * 0.16f, top + fh * 0.48f),
+                            end = Offset(right - fw * 0.16f, top + fh * 0.48f),
+                            strokeWidth = 2.dp.toPx(),
+                            cap = StrokeCap.Round
+                        )
+                    }
+                    LauncherAliasManager.AliasOption.DEFAULT -> {
+                        val innerOrbR = (ringRadius * (0.62f - safeProgress * 0.14f)).coerceAtLeast(2f)
+                        drawCircle(
+                            color = accentColor.copy(alpha = ((0.28f + safeProgress * 0.4f) * glyphOpacity).coerceIn(0f, 1f)),
+                            radius = innerOrbR,
+                            center = center,
+                            style = Stroke(width = 1.25.dp.toPx())
+                        )
 
-                val nodeCount = 6
-                val spinOffset = safeProgress * Math.PI * 0.65
-                for (i in 0 until nodeCount) {
-                    val active = i < digitsCount
-                    val angle = -Math.PI / 2 + i * (2.0 * Math.PI / nodeCount) + spinOffset
-                    val nx = center.x + innerOrbR * cos(angle).toFloat()
-                    val ny = center.y + innerOrbR * sin(angle).toFloat()
-                    drawCircle(
-                        color = if (active) accentColor.copy(alpha = dotOpacity) else trackColor.copy(alpha = (0.55f * dotOpacity).coerceIn(0f, 1f)),
-                        radius = if (active) 3.8.dp.toPx() else 2.2.dp.toPx(),
-                        center = Offset(nx, ny)
-                    )
+                        val nodeCount = 6
+                        val spinOffset = safeProgress * Math.PI * 0.65
+                        for (i in 0 until nodeCount) {
+                            val active = i < digitsCount
+                            val angle = -Math.PI / 2 + i * (2.0 * Math.PI / nodeCount) + spinOffset
+                            val nx = center.x + innerOrbR * cos(angle).toFloat()
+                            val ny = center.y + innerOrbR * sin(angle).toFloat()
+                            drawCircle(
+                                color = if (active) accentColor.copy(alpha = glyphOpacity) else trackColor.copy(alpha = (0.55f * glyphOpacity).coerceIn(0f, 1f)),
+                                radius = if (active) 3.8.dp.toPx() else 2.2.dp.toPx(),
+                                center = Offset(nx, ny)
+                            )
+                        }
+
+                        val coreR = ((6.dp.toPx() + safeProgress * 3.dp.toPx()) * glyphOpacity).coerceAtLeast(0.5f)
+                        drawCircle(
+                            color = accentColor.copy(alpha = ((0.7f + safeProgress * 0.3f) * glyphOpacity).coerceIn(0f, 1f)),
+                            radius = coreR,
+                            center = center
+                        )
+                    }
                 }
-
-                // Minimalist center vault core lock glyph / prism dot
-                val coreR = ((6.dp.toPx() + safeProgress * 3.dp.toPx()) * dotOpacity).coerceAtLeast(0.5f)
-                drawCircle(
-                    color = accentColor.copy(alpha = ((0.7f + safeProgress * 0.3f) * dotOpacity).coerceIn(0f, 1f)),
-                    radius = coreR,
-                    center = center
-                )
             }
 
             // Crisp progressive animated checkmark inside ring upon UNLOCKING

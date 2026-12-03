@@ -110,6 +110,7 @@ import com.obscura.gallery.ui.screens.settings.SettingsScreen
 import com.obscura.gallery.ui.screens.upgrade.LegacyUpgradePrompt
 import com.obscura.gallery.ui.screens.viewer.MediaViewerScreen
 import com.obscura.gallery.util.DebugLogger
+import com.obscura.gallery.util.LauncherAliasManager
 import java.util.concurrent.Executor
 
 class MainActivity : FragmentActivity() {
@@ -190,9 +191,20 @@ class MainActivity : FragmentActivity() {
             val themeMode by preferences.themeModeFlow.collectAsState()
             val dynamicColor by preferences.dynamicColorFlow.collectAsState()
             val isAntiScreenshot by preferences.antiScreenshotFlow.collectAsState()
+            val discreetAliasId by preferences.discreetAliasFlow.collectAsState()
+            val activeAlias = remember(discreetAliasId) { LauncherAliasManager.fromId(discreetAliasId) }
 
             LaunchedEffect(isAntiScreenshot) {
                 updateScreenSecurity(isAntiScreenshot)
+            }
+            LaunchedEffect(activeAlias) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    setTaskDescription(
+                        android.app.ActivityManager.TaskDescription.Builder()
+                            .setLabel(activeAlias.displayTitle)
+                            .build()
+                    )
+                }
             }
 
             ObscuraTheme(
@@ -930,9 +942,10 @@ class MainActivity : FragmentActivity() {
             }
         )
 
+        val activeAlias = LauncherAliasManager.fromId(preferences.discreetAlias)
         val promptInfo = BiometricPrompt.PromptInfo.Builder()
-            .setTitle("Unlock Obscura")
-            .setSubtitle("Confirm biometric credentials")
+            .setTitle(activeAlias.unlockTitle)
+            .setSubtitle(activeAlias.biometricPromptSubtitle)
             .setNegativeButtonText("Use passcode")
             .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
             .build()

@@ -53,6 +53,9 @@ class VaultPreferences(context: Context) {
     private val _antiScreenshotFlow = MutableStateFlow(prefs.getBoolean(KEY_ANTI_SCREENSHOT, true))
     val antiScreenshotFlow: StateFlow<Boolean> = _antiScreenshotFlow.asStateFlow()
 
+    private val _discreetAliasFlow = MutableStateFlow(prefs.getString(KEY_DISCREET_ALIAS, "DEFAULT") ?: "DEFAULT")
+    val discreetAliasFlow: StateFlow<String> = _discreetAliasFlow.asStateFlow()
+
     var wrappedBiometricKey: String?
         get() = prefs.getString(KEY_WRAPPED_BIO_KEY, null)
         set(value) = prefs.edit().putString(KEY_WRAPPED_BIO_KEY, value).apply()
@@ -120,8 +123,11 @@ class VaultPreferences(context: Context) {
         set(value) = prefs.edit().putInt(KEY_BREAK_IN_THRESHOLD, value.coerceIn(2, 10)).apply()
 
     var discreetAlias: String
-        get() = prefs.getString(KEY_DISCREET_ALIAS, "DEFAULT") ?: "DEFAULT"
-        set(value) = prefs.edit().putString(KEY_DISCREET_ALIAS, value).apply()
+        get() = _discreetAliasFlow.value
+        set(value) {
+            prefs.edit().putString(KEY_DISCREET_ALIAS, value).apply()
+            _discreetAliasFlow.value = value
+        }
 
     var gridColumns: Int
         get() = prefs.getInt(KEY_GRID_COLUMNS, 3).coerceIn(2, 6)

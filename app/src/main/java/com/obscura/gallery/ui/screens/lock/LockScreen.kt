@@ -43,6 +43,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -77,6 +78,7 @@ import com.obscura.gallery.ui.components.ApertureState
 import com.obscura.gallery.ui.designsystem.ControlShape
 import com.obscura.gallery.ui.screens.security.BackupRestoreScreen
 import com.obscura.gallery.ui.theme.rememberObscuraHaptics
+import com.obscura.gallery.util.LauncherAliasManager
 import com.obscura.gallery.util.SilentIntruderCapture
 import java.security.SecureRandom
 import kotlinx.coroutines.Dispatchers
@@ -119,6 +121,8 @@ fun LockScreen(
 
     val scope = rememberCoroutineScope()
     val haptics = rememberObscuraHaptics()
+    val aliasId by preferences.discreetAliasFlow.collectAsState()
+    val activeAlias = remember(aliasId) { LauncherAliasManager.fromId(aliasId) }
 
     var isVaultInitialized by remember { mutableStateOf(containerManager.isInitialized()) }
     val hasBiometrics = isVaultInitialized &&
@@ -374,10 +378,15 @@ fun LockScreen(
     ) {
         if (lockoutRemainingSeconds > 0) {
             // Locked-out state per P1-10
-            LockedOutView(remainingSeconds = lockoutRemainingSeconds)
+            LockedOutView(
+                remainingSeconds = lockoutRemainingSeconds,
+                title = activeAlias.lockedOutTitle
+            )
         } else if (isVaultKeyLost) {
             // Vault-key-lost state per P1-10
             VaultKeyLostView(
+                title = activeAlias.keyLostTitle,
+                body = activeAlias.keyLostBody,
                 onEnterPasscode = {
                     isVaultKeyLost = false
                     showKeypad = true
@@ -393,13 +402,14 @@ fun LockScreen(
             ) {
                 ApertureIrisIndicator(
                     digitsCount = if (isUnlocking) 6 else 0,
-                    state = apertureState
+                    state = apertureState,
+                    aliasOption = activeAlias
                 )
 
                 Spacer(modifier = Modifier.height(28.dp))
 
                 Text(
-                    text = "Unlock Obscura",
+                    text = activeAlias.unlockTitle,
                     style = MaterialTheme.typography.titleLarge.copy(
                         fontSize = 22.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -410,7 +420,7 @@ fun LockScreen(
                 Spacer(modifier = Modifier.height(8.dp))
 
                 Text(
-                    text = "Confirm biometric credentials to open vault",
+                    text = activeAlias.biometricSubtitle,
                     style = MaterialTheme.typography.bodyMedium.copy(
                         fontSize = 14.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -462,20 +472,21 @@ fun LockScreen(
                 verticalArrangement = Arrangement.Center,
                 modifier = Modifier.padding(horizontal = 24.dp, vertical = 16.dp)
             ) {
-                // Signature Aperture Iris Hero Indicator
+                // Signature Aperture / Disguised Alias Hero Indicator
                 ApertureIrisIndicator(
                     digitsCount = enteredPin.length,
-                    state = apertureState
+                    state = apertureState,
+                    aliasOption = activeAlias
                 )
 
                 Spacer(modifier = Modifier.height(20.dp))
 
                 Text(
                     text = when {
-                        !isVaultInitialized && !isConfirmingSetup -> "Set passcode"
-                        !isVaultInitialized && isConfirmingSetup -> "Confirm passcode"
+                        !isVaultInitialized && !isConfirmingSetup -> activeAlias.setupTitle
+                        !isVaultInitialized && isConfirmingSetup -> activeAlias.confirmSetupTitle
                         hasError -> errorMessage ?: "Incorrect passcode"
-                        else -> "Enter passcode"
+                        else -> activeAlias.passcodeTitle
                     },
                     style = MaterialTheme.typography.headlineSmall.copy(
                         fontSize = 20.sp,
@@ -488,9 +499,9 @@ fun LockScreen(
 
                 Text(
                     text = when {
-                        !isVaultInitialized && !isConfirmingSetup -> "At least 6 characters. Sequence repeats are rejected."
-                        !isVaultInitialized && isConfirmingSetup -> "Re-enter the same passcode to confirm"
-                        else -> "Photos are encrypted locally and never leave your device"
+                        !isVaultInitialized && !isConfirmingSetup -> activeAlias.setupSubtitle
+                        !isVaultInitialized && isConfirmingSetup -> "Re-enter the same PIN to confirm"
+                        else -> activeAlias.passcodeSubtitle
                     },
                     style = MaterialTheme.typography.bodyMedium.copy(
                         fontSize = 13.sp,
@@ -652,6 +663,7 @@ fun LockScreen(
 @Composable
 private fun LockedOutView(
     remainingSeconds: Long,
+    title: String,
     modifier: Modifier = Modifier
 ) {
     Column(
@@ -671,7 +683,7 @@ private fun LockedOutView(
         Spacer(modifier = Modifier.height(20.dp))
 
         Text(
-            text = "Temporarily locked",
+            text = title,
             style = MaterialTheme.typography.titleLarge.copy(
                 fontSize = 22.sp,
                 fontWeight = FontWeight.SemiBold,
@@ -694,6 +706,8 @@ private fun LockedOutView(
 
 @Composable
 private fun VaultKeyLostView(
+    title: String,
+    body: String,
     onEnterPasscode: () -> Unit,
     onRestoreBackup: () -> Unit,
     modifier: Modifier = Modifier
@@ -715,7 +729,7 @@ private fun VaultKeyLostView(
         Spacer(modifier = Modifier.height(20.dp))
 
         Text(
-            text = "Vault key destroyed",
+            text = title,
             style = MaterialTheme.typography.titleLarge.copy(
                 fontSize = 22.sp,
                 fontWeight = FontWeight.SemiBold,
@@ -726,7 +740,7 @@ private fun VaultKeyLostView(
         Spacer(modifier = Modifier.height(12.dp))
 
         Text(
-            text = "The device lock screen was modified or removed, which permanently destroyed the hardware encryption key in Keystore. Unlock with your app passcode or restore from a recovery backup.",
+            text = body,
             style = MaterialTheme.typography.bodyMedium.copy(
                 fontSize = 14.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,

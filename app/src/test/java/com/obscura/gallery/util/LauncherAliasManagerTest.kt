@@ -35,4 +35,35 @@ class LauncherAliasManagerTest {
         assertEquals(LauncherAliasManager.AliasOption.UTILITY, LauncherAliasManager.fromId("UTILITY"))
         assertEquals(LauncherAliasManager.AliasOption.DEFAULT, LauncherAliasManager.fromId("NON_EXISTENT"))
     }
+
+    @Test
+    fun disguisedAliases_neverExposeObscuraVaultOrPhotoCopyOnUnlockScreen() {
+        val sensitiveWords = listOf("obscura", "vault", "photo")
+        val disguisedOptions = listOf(
+            LauncherAliasManager.AliasOption.UTILITY,
+            LauncherAliasManager.AliasOption.STORAGE
+        )
+        disguisedOptions.forEach { option ->
+            val unlockStrings = listOf(
+                option.displayTitle,
+                option.unlockTitle,
+                option.biometricSubtitle,
+                option.biometricPromptSubtitle,
+                option.passcodeTitle,
+                option.passcodeSubtitle,
+                option.setupTitle,
+                option.confirmSetupTitle,
+                option.lockedOutTitle,
+                option.keyLostTitle,
+                option.keyLostBody
+            ).joinToString(" ").lowercase()
+
+            sensitiveWords.forEach { sensitive ->
+                assertFalse(
+                    "Disguised alias ${option.id} leaked '$sensitive' in unlock copy: $unlockStrings",
+                    unlockStrings.contains(sensitive)
+                )
+            }
+        }
+    }
 }

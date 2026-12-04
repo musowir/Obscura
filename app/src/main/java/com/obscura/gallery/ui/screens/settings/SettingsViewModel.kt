@@ -1,0 +1,215 @@
+package com.obscura.gallery.ui.screens.settings
+
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.obscura.gallery.ObscuraApp
+import com.obscura.gallery.core.crypto.VaultContainerManager
+import com.obscura.gallery.core.keystore.KeystoreDiagnostic
+import com.obscura.gallery.crypto.SecureMemory
+import com.obscura.gallery.data.model.EncryptedMedia
+import com.obscura.gallery.data.model.VaultSession
+import com.obscura.gallery.data.repository.VaultPreferences
+import com.obscura.gallery.data.repository.VaultRepository
+import com.obscura.gallery.ui.designsystem.ThemeMode
+import com.obscura.gallery.util.LauncherAliasManager
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/**
+ * Reactive state holder for grouped Settings home & sub-pages, driven by live hardware diagnostics
+ * and encrypted storage telemetry.
+ */
+class SettingsViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val app = application as ObscuraApp
+    val preferences: VaultPreferences = app.preferences
+    val repository: VaultRepository = app.repository
+
+    val isDecoy: StateFlow<Boolean> = VaultSession.isDecoyMode
+    val mediaList: StateFlow<List<EncryptedMedia>> = repository.mediaList
+    val deletedList: StateFlow<List<EncryptedMedia>> = repository.recentlyDeletedList
+    val themeModeFlow: StateFlow<ThemeMode> = preferences.themeModeFlow
+    val dynamicColorFlow: StateFlow<Boolean> = preferences.dynamicColorFlow
+    val discreetAliasFlow: StateFlow<String> = preferences.discreetAliasFlow
+    val panicShakeFlow: StateFlow<Boolean> = preferences.panicShakeFlow
+
+    private val _isAntiScreenshot = MutableStateFlow(preferences.isAntiScreenshotEnabled)
+    val isAntiScreenshot: StateFlow<Boolean> = _isAntiScreenshot.asStateFlow()
+
+    private val _isBiometrics = MutableStateFlow(preferences.isBiometricsEnabled)
+    val isBiometrics: StateFlow<Boolean> = _isBiometrics.asStateFlow()
+
+    private val _autoLockSeconds = MutableStateFlow(preferences.autoLockTimeoutSeconds)
+    val autoLockSeconds: StateFlow<Int> = _autoLockSeconds.asStateFlow()
+
+    private val _isMoveMode = MutableStateFlow(preferences.isMoveModeEnabled)
+    val isMoveMode: StateFlow<Boolean> = _isMoveMode.asStateFlow()
+
+    private val _isExifStrip = MutableStateFlow(preferences.isExifStripOnExport)
+    val isExifStrip: StateFlow<Boolean> = _isExifStrip.asStateFlow()
+
+    private val _isBreakInEnabled = MutableStateFlow(preferences.isBreakInDetectionEnabled)
+    val isBreakInEnabled: StateFlow<Boolean> = _isBreakInEnabled.asStateFlow()
+
+    private val _breakInThreshold = MutableStateFlow(preferences.breakInThreshold)
+    val breakInThreshold: StateFlow<Int> = _breakInThreshold.asStateFlow()
+
+    private val _diagnostic = MutableStateFlow<KeystoreDiagnostic.DiagnosticResult?>(null)
+    val diagnostic: StateFlow<KeystoreDiagnostic.DiagnosticResult?> = _diagnostic.asStateFlow()
+
+    private val _statusMessage = MutableStateFlow<String?>(null)
+    val statusMessage: StateFlow<String?> = _statusMessage.asStateFlow()
+
+    init {
+        refreshDiagnostics()
+    }
+
+    fun refreshDiagnostics() {
+        viewModelScope.launch(Dispatchers.IO) {
+            _diagnostic.value = KeystoreDiagnostic.runDiagnostic(app)
+        }
+    }
+
+    fun clearStatusMessage() {
+        _statusMessage.value = null
+    }
+
+    fun emitStatusMessage(msg: String) {
+        _statusMessage.value = msg
+    }
+
+    fun setAntiScreenshot(enabled: Boolean) {
+        _isAntiScreenshot.value = enabled
+        preferences.isAntiScreenshotEnabled = enabled
+    }
+
+    fun setBiometricsEnabled(enabled: Boolean) {
+        _isBiometrics.value = enabled
+    }
+
+    fun setPanicShake(enabled: Boolean) {
+        preferences.isPanicShakeEnabled = enabled
+    }
+
+    fun setAutoLockSeconds(seconds: Int) {
+        _autoLockSeconds.value = seconds
+        preferences.autoLockTimeoutSeconds = seconds
+    }
+
+    fun setMoveMode(enabled: Boolean) {
+        _isMoveMode.value = enabled
+        preferences.isMoveModeEnabled = enabled
+    }
+
+    fun setExifStrip(enabled: Boolean) {
+        _isExifStrip.value = enabled
+        preferences.isExifStripOnExport = enabled
+    }
+
+    fun setBreakInEnabled(enabled: Boolean) {
+        _isBreakInEnabled.value = enabled
+        preferences.isBreakInDetectionEnabled = enabled
+    }
+
+    fun setBreakInThreshold(threshold: Int) {
+        _breakInThreshold.value = threshold
+        preferences.breakInThreshold = threshold
+    }
+
+    fun setThemeMode(mode: ThemeMode) {
+        preferences.themeMode = mode
+    }
+
+    fun setDynamicColor(enabled: Boolean) {
+        preferences.isDynamicColorEnabled = enabled
+    }
+
+    fun applyLauncherAlias(option: LauncherAliasManager.AliasOption) {
+        LauncherAliasManager.applyAlias(app, option)
+        preferences.discreetAlias = option.id
+        _statusMessage.value = "Launcher icon updated to ${option.displayTitle}"
+    }
+
+    fun changePasscode(
+        oldPin: String,
+        newPin: String,
+        isDecoySession: Boolean,
+        onComplete: (Boolean) -> Unit
+    ) {
+        viewModelScope.launch {
+            val oldChars = oldPin.toCharArray()
+            val newChars = newPin.toCharArray()
+            val ok = withContext(Dispatchers.IO) {
+                val deviceSecret = app.resolveDeviceSecret()
+                val params = app.resolveArgon2Params()
+                try {
+                    app.containerManager.changePasscode(
+                        isPrimary = !isDecoySession,
+                        oldPasscode = oldChars,
+                        newPasscode = newChars,
+                        keystoreSecret = deviceSecret,
+                        params = params
+                    )
+                } finally {
+                    SecureMemory.wipe(deviceSecret)
+                }
+            }
+            SecureMemory.wipe(oldChars)
+            SecureMemory.wipe(newChars)
+            _statusMessage.value = if (ok) "Passcode updated" else "Current passcode did not match"
+            onComplete(ok)
+        }
+    }
+
+    fun configureDecoyPasscode(
+        decoyPin: String,
+        onComplete: (Boolean) -> Unit
+    ) {
+        viewModelScope.launch {
+            val decoyChars = decoyPin.toCharArray()
+            val deviceSecret = withContext(Dispatchers.IO) { app.resolveDeviceSecret() }
+            try {
+                val collidesPrimary = withContext(Dispatchers.IO) {
+                    val res = app.containerManager.unlock(decoyChars, keystoreSecret = deviceSecret)
+                    res is VaultContainerManager.UnlockResult.Success && res.isPrimary
+                }
+                if (collidesPrimary) {
+                    _statusMessage.value = "Decoy passcode must differ from your primary passcode"
+                    onComplete(false)
+                    return@launch
+                }
+                withContext(Dispatchers.IO) {
+                    val params = app.resolveArgon2Params()
+                    app.containerManager.configureDecoyPasscode(
+                        newDecoyPasscode = decoyChars,
+                        keystoreSecret = deviceSecret,
+                        params = params
+                    )
+                }
+                _statusMessage.value = "Decoy passcode updated"
+                onComplete(true)
+            } finally {
+                SecureMemory.wipe(decoyChars)
+                SecureMemory.wipe(deviceSecret)
+            }
+        }
+    }
+
+    fun seedSampleNotes() {
+        viewModelScope.launch {
+            val count = repository.seedNeutralDecoySamples()
+            _statusMessage.value = "Added $count sample items"
+        }
+    }
+
+    fun argon2Summary(): String {
+        val iters = preferences.calibratedArgon2Iterations.coerceAtLeast(1)
+        val memMiB = (preferences.calibratedArgon2MemoryKiB / 1024).coerceAtLeast(1)
+        return "${memMiB} MiB · $iters pass${if (iters == 1) "" else "es"}"
+    }
+}

@@ -44,7 +44,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import com.obscura.gallery.R
 import com.obscura.gallery.data.model.EncryptedMedia
 import com.obscura.gallery.data.repository.VaultRepository
 import com.obscura.gallery.ui.components.EncryptedThumbnail
@@ -138,7 +140,7 @@ fun SearchScreen(
                 .padding(horizontal = 20.dp, vertical = 14.dp)
         ) {
             Text(
-                text = "Search",
+                text = stringResource(R.string.search_title),
                 style = MaterialTheme.typography.headlineMedium,
                 color = MaterialTheme.colorScheme.onBackground
             )
@@ -148,7 +150,7 @@ fun SearchScreen(
             OutlinedTextField(
                 value = searchQuery,
                 onValueChange = { searchQuery = it },
-                placeholder = { Text("Notes, #tags, month, 4K, portrait...") },
+                placeholder = { Text(stringResource(R.string.search_placeholder)) },
                 leadingIcon = {
                     Icon(ObscuraIcons.Search, contentDescription = null, modifier = Modifier.size(20.dp))
                 },

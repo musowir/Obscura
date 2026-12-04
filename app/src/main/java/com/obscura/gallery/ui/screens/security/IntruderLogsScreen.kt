@@ -48,8 +48,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.obscura.gallery.R
 import com.obscura.gallery.core.crypto.IntruderLogManager
 import com.obscura.gallery.data.repository.VaultRepository
 import com.obscura.gallery.ui.designsystem.ControlShape
@@ -95,14 +97,14 @@ fun IntruderLogsScreen(
                         IconButton(onClick = onBack) {
                             Icon(
                                 imageVector = ObscuraIcons.ArrowBack,
-                                contentDescription = "Back",
+                                contentDescription = stringResource(R.string.nav_back),
                                 tint = MaterialTheme.colorScheme.onBackground,
                                 modifier = Modifier.size(21.dp)
                             )
                         }
                         Spacer(modifier = Modifier.width(4.dp))
                         Text(
-                            text = "Break-in log",
+                            text = stringResource(R.string.intruder_logs_title),
                             style = MaterialTheme.typography.titleLarge,
                             color = MaterialTheme.colorScheme.onBackground
                         )
@@ -111,7 +113,7 @@ fun IntruderLogsScreen(
                         IconButton(onClick = { showClearConfirm = true }) {
                             Icon(
                                 imageVector = Icons.Rounded.DeleteSweep,
-                                contentDescription = "Clear all logs",
+                                contentDescription = stringResource(R.string.intruder_logs_clear_all),
                                 tint = MaterialTheme.colorScheme.error
                             )
                         }

@@ -36,8 +36,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import com.obscura.gallery.R
 import com.obscura.gallery.core.crypto.PasscodePolicy
 import com.obscura.gallery.core.keystore.KeystoreDiagnostic
 import com.obscura.gallery.crypto.SecureMemory
@@ -87,7 +89,7 @@ fun SecurityStatusCard(
             Spacer(modifier = Modifier.width(14.dp))
             Column {
                 Text(
-                    text = "Protected vault active",
+                    text = stringResource(R.string.settings_vault_active_title),
                     style = MaterialTheme.typography.titleSmall,
                     color = MaterialTheme.colorScheme.onSurface
                 )

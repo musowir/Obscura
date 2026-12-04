@@ -37,9 +37,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.obscura.gallery.BuildConfig
+import com.obscura.gallery.R
 import com.obscura.gallery.data.model.VaultSession
 import com.obscura.gallery.ui.designsystem.AlbumTileShape
 import com.obscura.gallery.ui.designsystem.ObscuraIcons
@@ -99,14 +101,14 @@ fun SettingsScreen(
                 IconButton(onClick = onBack) {
                     Icon(
                         imageVector = ObscuraIcons.ArrowBack,
-                        contentDescription = "Back",
+                        contentDescription = stringResource(R.string.nav_back),
                         tint = MaterialTheme.colorScheme.onBackground,
                         modifier = Modifier.size(21.dp)
                     )
                 }
                 Spacer(modifier = Modifier.width(4.dp))
                 Text(
-                    text = "Settings",
+                    text = stringResource(R.string.settings_title),
                     style = MaterialTheme.typography.titleLarge,
                     color = MaterialTheme.colorScheme.onBackground
                 )
@@ -124,7 +126,7 @@ fun SettingsScreen(
                     itemCount = mediaList.size
                 )
 
-                SettingsGroupHeader("Vault & protection")
+                SettingsGroupHeader(stringResource(R.string.settings_group_protection))
                 SettingsGroupContainer {
                     SettingsActionRow(
                         icon = Icons.Rounded.Key,
@@ -148,7 +150,7 @@ fun SettingsScreen(
                     )
                 }
 
-                SettingsGroupHeader("Preferences")
+                SettingsGroupHeader(stringResource(R.string.settings_group_preferences))
                 SettingsGroupContainer {
                     SettingsActionRow(
                         icon = Icons.Rounded.Contrast,
@@ -190,12 +192,12 @@ fun SettingsScreen(
                         Spacer(modifier = Modifier.width(14.dp))
                         Column {
                             Text(
-                                text = "Lock vault",
+                                text = stringResource(R.string.settings_lock_vault_title),
                                 style = MaterialTheme.typography.titleSmall,
                                 color = MaterialTheme.colorScheme.error
                             )
                             Text(
-                                text = "Zeroizes keys and clears memory cache immediately.",
+                                text = stringResource(R.string.settings_lock_vault_desc),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )

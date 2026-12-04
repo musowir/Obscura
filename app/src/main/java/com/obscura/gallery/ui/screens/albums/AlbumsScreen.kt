@@ -49,9 +49,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.obscura.gallery.R
 import com.obscura.gallery.data.model.Album
 import com.obscura.gallery.data.model.EncryptedMedia
 import com.obscura.gallery.data.repository.VaultRepository
@@ -99,7 +101,7 @@ fun AlbumsScreen(
         ) {
             Column {
                 Text(
-                    text = "Albums",
+                    text = stringResource(R.string.albums_title),
                     style = MaterialTheme.typography.headlineMedium,
                     color = MaterialTheme.colorScheme.onBackground
                 )
@@ -113,7 +115,7 @@ fun AlbumsScreen(
             FilledTonalIconButton(onClick = { showCreateDialog = true }) {
                 Icon(
                     imageVector = ObscuraIcons.Add,
-                    contentDescription = "New album",
+                    contentDescription = stringResource(R.string.albums_new),
                     modifier = Modifier.size(20.dp)
                 )
             }

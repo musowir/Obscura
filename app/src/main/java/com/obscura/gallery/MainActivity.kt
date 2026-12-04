@@ -86,8 +86,10 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.res.stringResource
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.lifecycleScope
+import com.obscura.gallery.R
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import com.obscura.gallery.core.keystore.BiometricAuthHelper
@@ -759,7 +761,7 @@ class MainActivity : FragmentActivity() {
                                             Box(contentAlignment = Alignment.Center) {
                                                 Icon(
                                                     imageVector = ObscuraIcons.Add,
-                                                    contentDescription = "Add or capture",
+                                                    contentDescription = stringResource(R.string.nav_add_or_capture),
                                                     modifier = Modifier
                                                         .size(24.dp)
                                                         .graphicsLayer { rotationZ = addRotation }
@@ -773,7 +775,7 @@ class MainActivity : FragmentActivity() {
                                             modifier = Modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh)
                                         ) {
                                             DropdownMenuItem(
-                                                text = { Text("Take photo or video") },
+                                                text = { Text(stringResource(R.string.quick_add_camera)) },
                                                 leadingIcon = {
                                                     Icon(
                                                         ObscuraIcons.Camera,
@@ -788,7 +790,7 @@ class MainActivity : FragmentActivity() {
                                                 }
                                             )
                                             DropdownMenuItem(
-                                                text = { Text("Import from gallery") },
+                                                text = { Text(stringResource(R.string.quick_add_gallery)) },
                                                 leadingIcon = {
                                                     Icon(
                                                         ObscuraIcons.Photos,
@@ -803,7 +805,7 @@ class MainActivity : FragmentActivity() {
                                                 }
                                             )
                                             DropdownMenuItem(
-                                                text = { Text("Choose from files") },
+                                                text = { Text(stringResource(R.string.quick_add_files)) },
                                                 leadingIcon = {
                                                     Icon(
                                                         ObscuraIcons.Folder,
@@ -949,12 +951,16 @@ private fun LiquidFloatingNavBar(
     onSelect: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val navItems = remember {
+    val photosLabel = stringResource(R.string.nav_photos)
+    val albumsLabel = stringResource(R.string.nav_albums)
+    val searchLabel = stringResource(R.string.nav_search)
+    val settingsLabel = stringResource(R.string.nav_settings)
+    val navItems = remember(photosLabel, albumsLabel, searchLabel, settingsLabel) {
         listOf(
-            ObscuraIcons.Photos to "Photos",
-            ObscuraIcons.Albums to "Albums",
-            ObscuraIcons.Search to "Search",
-            ObscuraIcons.Settings to "Settings"
+            ObscuraIcons.Photos to photosLabel,
+            ObscuraIcons.Albums to albumsLabel,
+            ObscuraIcons.Search to searchLabel,
+            ObscuraIcons.Settings to settingsLabel
         )
     }
     var previousIndex by remember { mutableStateOf(selectedIndex) }

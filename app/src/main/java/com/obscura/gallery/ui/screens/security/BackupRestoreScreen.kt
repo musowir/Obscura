@@ -72,11 +72,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.obscura.gallery.ObscuraApp
+import com.obscura.gallery.R
 import com.obscura.gallery.core.crypto.Argon2KeyDerivation
 import com.obscura.gallery.core.crypto.PasscodePolicy
 import com.obscura.gallery.core.crypto.VaultBackupManager
@@ -169,14 +171,14 @@ fun BackupRestoreScreen(
                     IconButton(onClick = onBack) {
                         Icon(
                             imageVector = ObscuraIcons.ArrowBack,
-                            contentDescription = "Back",
+                            contentDescription = stringResource(R.string.nav_back),
                             tint = MaterialTheme.colorScheme.onBackground,
                             modifier = Modifier.size(21.dp)
                         )
                     }
                     Spacer(modifier = Modifier.width(4.dp))
                     Text(
-                        text = if (isRestoreOnly) "Restore vault backup" else "Backup & recovery",
+                        text = if (isRestoreOnly) stringResource(R.string.backup_restore_only_title) else stringResource(R.string.backup_title),
                         style = MaterialTheme.typography.titleLarge,
                         color = MaterialTheme.colorScheme.onBackground
                     )

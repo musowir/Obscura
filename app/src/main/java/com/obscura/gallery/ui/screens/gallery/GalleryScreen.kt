@@ -90,12 +90,14 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.obscura.gallery.BuildConfig
+import com.obscura.gallery.R
 import com.obscura.gallery.data.model.EncryptedMedia
 import com.obscura.gallery.ui.components.DebugLogsDialog
 import com.obscura.gallery.ui.components.EncryptedThumbnail
@@ -455,7 +457,7 @@ fun GalleryScreen(
                                 onClick = { viewModel.setMediaFilter(GalleryMediaFilter.ALL) },
                                 shape = ControlShape
                             ) {
-                                Text("Show all items")
+                                Text(stringResource(R.string.gallery_show_all_items))
                             }
                         }
                     } else {
@@ -464,13 +466,13 @@ fun GalleryScreen(
                             verticalArrangement = Arrangement.Center
                         ) {
                             Text(
-                                text = "No photos or videos yet",
+                                text = stringResource(R.string.gallery_empty_title),
                                 style = MaterialTheme.typography.titleLarge,
                                 color = MaterialTheme.colorScheme.onBackground
                             )
                             Spacer(modifier = Modifier.height(8.dp))
                             Text(
-                                text = "Media imported or captured here stays encrypted in private storage and hidden from other apps.",
+                                text = stringResource(R.string.gallery_empty_body),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 textAlign = TextAlign.Center

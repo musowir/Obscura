@@ -1,5 +1,6 @@
 package com.obscura.gallery
 
+import com.obscura.gallery.ui.components.computeLiquidDropletBounds
 import org.junit.Assert.assertTrue
 import org.junit.Test
 

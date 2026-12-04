@@ -10,6 +10,7 @@ import android.net.Uri
 import android.util.Base64
 import android.util.LruCache
 import com.obscura.gallery.ObscuraApp
+import com.obscura.gallery.core.crypto.DuplicateDetector
 import com.obscura.gallery.core.crypto.EncryptedMediaDataSource
 import com.obscura.gallery.core.crypto.IntruderLogManager
 import com.obscura.gallery.core.crypto.KeyHierarchy
@@ -1657,6 +1658,41 @@ class VaultRepository(private val context: Context) {
 
     companion object {
         private const val EXIF_PEEK_BYTES = 65536
+    }
+
+    /**
+     * Scans active encrypted media for byte-identical duplicate items using size pre-filtering
+     * and O(1)-RAM SHA-256 streaming digests.
+     */
+    suspend fun findDuplicates(): List<DuplicateDetector.DuplicateGroup> =
+        withContext(Dispatchers.IO) {
+            val activeItems = _mediaList.value
+            val tempKeys = mutableListOf<ByteArray>()
+            try {
+                DuplicateDetector.findDuplicates(activeItems) { media ->
+                    val fileKey = acquireFileKey(media.id, allowGenerateIfMissing = false) ?: return@findDuplicates null
+                    tempKeys.add(fileKey)
+                    val blobFile = blobStore.resolveBlobFile(media.blobFileName)
+                    if (!blobFile.exists()) return@findDuplicates null
+                    openBoundedDecryptStream(media.blobFileName, fileKey, media.id, media.sizeBytes)
+                }
+            } finally {
+                tempKeys.forEach { releaseTemporaryKey(it) }
+            }
+        }
+
+    /**
+     * Permanently crypto-erases redundant copies in each duplicate group while keeping the first original item.
+     */
+    suspend fun removeDuplicateCopies(groups: List<DuplicateDetector.DuplicateGroup>): Int {
+        var deleted = 0
+        for (group in groups) {
+            for (copy in group.items.drop(1)) {
+                permanentlyDeleteMedia(copy)
+                deleted++
+            }
+        }
+        return deleted
     }
 
     fun purgeMemoryCache() {

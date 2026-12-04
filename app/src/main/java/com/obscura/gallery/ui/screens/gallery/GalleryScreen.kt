@@ -54,7 +54,6 @@ import androidx.compose.material.icons.automirrored.rounded.StickyNote2
 import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
@@ -100,6 +99,7 @@ import com.obscura.gallery.BuildConfig
 import com.obscura.gallery.R
 import com.obscura.gallery.data.model.EncryptedMedia
 import com.obscura.gallery.ui.components.DebugLogsDialog
+import com.obscura.gallery.ui.components.DeleteMediaSelectionDialog
 import com.obscura.gallery.ui.components.EncryptedThumbnail
 import com.obscura.gallery.ui.designsystem.ControlShape
 import com.obscura.gallery.ui.designsystem.FunctionalFavoriteDark
@@ -743,50 +743,16 @@ fun GalleryScreen(
     }
 
     if (showDeleteSelectionDialog) {
-        val count = selectedMediaIds.size
-        AlertDialog(
-            onDismissRequest = { showDeleteSelectionDialog = false },
-            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-            title = {
-                Text(
-                    text = "Delete $count item${if (count == 1) "" else "s"}?",
-                    fontWeight = FontWeight.SemiBold
-                )
+        DeleteMediaSelectionDialog(
+            count = selectedMediaIds.size,
+            onDismiss = { showDeleteSelectionDialog = false },
+            onMoveToTrash = {
+                showDeleteSelectionDialog = false
+                viewModel.deleteSelected()
             },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = "Move to Recently deleted for 30 days, or permanently erase the files and encryption keys now.",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.bodyMedium
-                    )
-                    OutlinedButton(
-                        onClick = {
-                            showDeleteSelectionDialog = false
-                            viewModel.deleteSelected()
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text("Move to Recently deleted")
-                    }
-                    Button(
-                        onClick = {
-                            showDeleteSelectionDialog = false
-                            viewModel.permanentlyDeleteSelected()
-                        },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.error,
-                            contentColor = MaterialTheme.colorScheme.onError
-                        ),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text("Delete forever")
-                    }
-                }
-            },
-            confirmButton = {},
-            dismissButton = {
-                TextButton(onClick = { showDeleteSelectionDialog = false }) { Text("Cancel") }
+            onDeleteForever = {
+                showDeleteSelectionDialog = false
+                viewModel.permanentlyDeleteSelected()
             }
         )
     }

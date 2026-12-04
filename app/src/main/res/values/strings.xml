@@ -21,32 +21,59 @@
     <string name="action_dismiss">Dismiss</string>
     <string name="action_delete_forever">Delete forever</string>
     <string name="action_move_to_trash">Move to Recently deleted</string>
+    <string name="action_back_to_photos">Back to photos</string>
 
     <!-- Quick Add -->
     <string name="quick_add_camera">Take photo or video</string>
     <string name="quick_add_gallery">Import from gallery</string>
     <string name="quick_add_files">Choose from files</string>
 
-    <!-- Gallery -->
+    <!-- Gallery & Viewer -->
     <string name="gallery_empty_title">No photos or videos yet</string>
     <string name="gallery_empty_body">Media imported or captured here stays encrypted in private storage and hidden from other apps.</string>
     <string name="gallery_show_all_items">Show all items</string>
+    <string name="viewer_decrypt_photo_error">Unable to decrypt photo</string>
+    <string name="viewer_decrypt_video_error">Unable to decrypt video</string>
+    <string name="viewer_delete_item_title">Delete item?</string>
+    <string name="viewer_delete_forever_title">Delete forever?</string>
 
     <!-- Albums -->
     <string name="albums_title">Albums</string>
     <string name="albums_new">New album</string>
+    <string name="album_rename_title">Rename album</string>
+    <string name="album_empty_trash_title">Empty Recently deleted?</string>
 
     <!-- Search -->
     <string name="search_title">Search</string>
     <string name="search_placeholder">Notes, #tags, month, 4K, portrait...</string>
 
-    <!-- Settings -->
+    <!-- Settings & Sections -->
     <string name="settings_title">Settings</string>
     <string name="settings_group_protection">Vault &amp; protection</string>
     <string name="settings_group_preferences">Preferences</string>
     <string name="settings_lock_vault_title">Lock vault</string>
     <string name="settings_lock_vault_desc">Zeroizes keys and clears memory cache immediately.</string>
     <string name="settings_vault_active_title">Protected vault active</string>
+
+    <string name="settings_section_auth">Authentication</string>
+    <string name="settings_section_intrusion">Intrusion &amp; duress</string>
+    <string name="settings_section_workspace">Workspace</string>
+    <string name="settings_section_exposure">Exposure controls</string>
+    <string name="settings_section_disguise">App launcher disguise</string>
+    <string name="settings_section_encrypted_storage">Encrypted storage</string>
+    <string name="settings_section_backup_recovery">Backup &amp; recovery</string>
+    <string name="settings_section_duplicates">Duplicate cleanup</string>
+    <string name="settings_find_duplicates">Find duplicate media</string>
+    <string name="settings_erase_duplicates">Erase redundant copies</string>
+    <string name="settings_section_theme">Theme</string>
+    <string name="settings_section_color">Color</string>
+    <string name="settings_section_hardware_checks">Hardware security checks</string>
+    <string name="settings_section_about">About</string>
+
+    <string name="settings_passcode_change_title">Change vault passcode</string>
+    <string name="settings_decoy_passcode_title">Decoy vault passcode</string>
+    <string name="settings_biometrics_dialog_title">Enable biometric unlock?</string>
+    <string name="settings_biometrics_dialog_enable">Enable biometrics</string>
 
     <!-- Security Subscreens -->
     <string name="backup_title">Backup &amp; recovery</string>

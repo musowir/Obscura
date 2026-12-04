@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.obscura.gallery.ObscuraApp
+import com.obscura.gallery.core.crypto.DuplicateDetector
 import com.obscura.gallery.core.crypto.VaultContainerManager
 import com.obscura.gallery.core.keystore.KeystoreDiagnostic
 import com.obscura.gallery.crypto.SecureMemory
@@ -64,6 +65,15 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
 
     private val _statusMessage = MutableStateFlow<String?>(null)
     val statusMessage: StateFlow<String?> = _statusMessage.asStateFlow()
+
+    private val _duplicateGroups = MutableStateFlow<List<DuplicateDetector.DuplicateGroup>>(emptyList())
+    val duplicateGroups: StateFlow<List<DuplicateDetector.DuplicateGroup>> = _duplicateGroups.asStateFlow()
+
+    private val _isScanningDuplicates = MutableStateFlow(false)
+    val isScanningDuplicates: StateFlow<Boolean> = _isScanningDuplicates.asStateFlow()
+
+    private val _hasScannedDuplicates = MutableStateFlow(false)
+    val hasScannedDuplicates: StateFlow<Boolean> = _hasScannedDuplicates.asStateFlow()
 
     init {
         refreshDiagnostics()
@@ -205,6 +215,38 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
             val count = repository.seedNeutralDecoySamples()
             _statusMessage.value = "Added $count sample items"
         }
+    }
+
+    fun scanDuplicates() {
+        if (_isScanningDuplicates.value) return
+        viewModelScope.launch {
+            _isScanningDuplicates.value = true
+            try {
+                val found = repository.findDuplicates()
+                _duplicateGroups.value = found
+                _hasScannedDuplicates.value = true
+                if (found.isEmpty()) {
+                    _statusMessage.value = "No duplicate files found"
+                }
+            } finally {
+                _isScanningDuplicates.value = false
+            }
+        }
+    }
+
+    fun deleteAllDuplicateCopies() {
+        val groups = _duplicateGroups.value
+        if (groups.isEmpty()) return
+        viewModelScope.launch {
+            val removed = repository.removeDuplicateCopies(groups)
+            _duplicateGroups.value = emptyList()
+            _statusMessage.value = "Erased $removed duplicate cop${if (removed == 1) "y" else "ies"}"
+        }
+    }
+
+    fun clearDuplicateResults() {
+        _duplicateGroups.value = emptyList()
+        _hasScannedDuplicates.value = false
     }
 
     fun argon2Summary(): String {

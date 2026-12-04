@@ -79,6 +79,7 @@ import com.obscura.gallery.ObscuraApp
 import com.obscura.gallery.data.model.Album
 import com.obscura.gallery.data.model.EncryptedMedia
 import com.obscura.gallery.data.repository.VaultRepository
+import com.obscura.gallery.ui.components.DeleteMediaSelectionDialog
 import com.obscura.gallery.ui.components.EncryptedThumbnail
 import com.obscura.gallery.ui.designsystem.ControlShape
 import com.obscura.gallery.ui.designsystem.FunctionalFavoriteDark
@@ -592,58 +593,24 @@ fun AlbumDetailScreen(
     }
 
     if (showDeleteSelectionDialog) {
-        val count = selectedIds.size
-        AlertDialog(
-            onDismissRequest = { showDeleteSelectionDialog = false },
-            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-            title = {
-                Text(
-                    text = "Delete $count item${if (count == 1) "" else "s"}?",
-                    fontWeight = FontWeight.SemiBold
-                )
-            },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = "Move to Recently deleted for 30 days, or permanently erase the files and encryption keys now.",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.bodyMedium
-                    )
-                    OutlinedButton(
-                        onClick = {
-                            val targets = albumMedia.filter { it.id in selectedIds }
-                            showDeleteSelectionDialog = false
-                            scope.launch {
-                                targets.forEach { repository.softDeleteMedia(it) }
-                                selectedIds = emptySet()
-                            }
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text("Move to Recently deleted")
-                    }
-                    Button(
-                        onClick = {
-                            val targets = albumMedia.filter { it.id in selectedIds }
-                            showDeleteSelectionDialog = false
-                            scope.launch {
-                                targets.forEach { repository.permanentlyDeleteMedia(it) }
-                                selectedIds = emptySet()
-                            }
-                        },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.error,
-                            contentColor = MaterialTheme.colorScheme.onError
-                        ),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text("Delete forever")
-                    }
+        DeleteMediaSelectionDialog(
+            count = selectedIds.size,
+            onDismiss = { showDeleteSelectionDialog = false },
+            onMoveToTrash = {
+                val targets = albumMedia.filter { it.id in selectedIds }
+                showDeleteSelectionDialog = false
+                scope.launch {
+                    targets.forEach { repository.softDeleteMedia(it) }
+                    selectedIds = emptySet()
                 }
             },
-            confirmButton = {},
-            dismissButton = {
-                TextButton(onClick = { showDeleteSelectionDialog = false }) { Text("Cancel") }
+            onDeleteForever = {
+                val targets = albumMedia.filter { it.id in selectedIds }
+                showDeleteSelectionDialog = false
+                scope.launch {
+                    targets.forEach { repository.permanentlyDeleteMedia(it) }
+                    selectedIds = emptySet()
+                }
             }
         )
     }

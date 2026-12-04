@@ -367,7 +367,7 @@ fun ChangePasscodeDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-        title = { Text("Change vault passcode") },
+        title = { Text(stringResource(R.string.settings_passcode_change_title)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedTextField(
@@ -412,11 +412,11 @@ fun ChangePasscodeDialog(
                     onConfirm(oldPin, newPin)
                 }
             }) {
-                Text("Update")
+                Text(stringResource(R.string.action_update))
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) }
         }
     )
 }
@@ -433,7 +433,7 @@ fun ConfigureDecoyDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-        title = { Text("Decoy vault passcode") },
+        title = { Text(stringResource(R.string.settings_decoy_passcode_title)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
@@ -475,11 +475,11 @@ fun ConfigureDecoyDialog(
                     onConfirm(pin)
                 }
             }) {
-                Text("Save")
+                Text(stringResource(R.string.action_save))
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) }
         }
     )
 }

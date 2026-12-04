@@ -32,6 +32,7 @@ import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.CameraFront
 import androidx.compose.material.icons.rounded.ColorLens
 import androidx.compose.material.icons.rounded.DeleteSweep
+import androidx.compose.material.icons.rounded.FileCopy
 import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Password
@@ -40,6 +41,7 @@ import androidx.compose.material.icons.rounded.Pin
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -58,12 +60,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.obscura.gallery.BuildConfig
+import com.obscura.gallery.R
 import com.obscura.gallery.core.session.VaultSessionManager
 import com.obscura.gallery.crypto.SecureMemory
+import com.obscura.gallery.ui.components.ApertureSpinner
 import com.obscura.gallery.ui.components.DebugLogsDialog
 import com.obscura.gallery.ui.designsystem.ObscuraIcons
 import com.obscura.gallery.ui.designsystem.ThemeMode
@@ -140,7 +145,7 @@ fun SettingsSectionScreen(
                 IconButton(onClick = onBack) {
                     Icon(
                         imageVector = ObscuraIcons.ArrowBack,
-                        contentDescription = "Back",
+                        contentDescription = stringResource(R.string.nav_back),
                         tint = MaterialTheme.colorScheme.onBackground,
                         modifier = Modifier.size(21.dp)
                     )
@@ -162,11 +167,11 @@ fun SettingsSectionScreen(
             ) {
                 when (page) {
                     SettingsPageId.SECURITY -> {
-                        SettingsGroupHeader("Authentication")
+                        SettingsGroupHeader(stringResource(R.string.settings_section_auth))
                         SettingsGroupContainer {
                             SettingsActionRow(
                                 icon = Icons.Rounded.Password,
-                                title = "Change vault passcode",
+                                title = stringResource(R.string.settings_passcode_change_title),
                                 description = "Re-wraps the active key slot without re-encrypting stored media.",
                                 onClick = { showChangePasscodeDialog = true }
                             )
@@ -207,11 +212,11 @@ fun SettingsSectionScreen(
                         }
 
                         if (!isDecoy) {
-                            SettingsGroupHeader("Intrusion & duress")
+                            SettingsGroupHeader(stringResource(R.string.settings_section_intrusion))
                             SettingsGroupContainer {
                                 SettingsActionRow(
                                     icon = Icons.Rounded.Pin,
-                                    title = "Decoy vault passcode",
+                                    title = stringResource(R.string.settings_decoy_passcode_title),
                                     description = "Configure a separate passcode that opens an isolated secondary vault.",
                                     onClick = { showDecoyDialog = true }
                                 )
@@ -259,7 +264,7 @@ fun SettingsSectionScreen(
                                 )
                             }
                         } else {
-                            SettingsGroupHeader("Workspace")
+                            SettingsGroupHeader(stringResource(R.string.settings_section_workspace))
                             SettingsGroupContainer {
                                 SettingsActionRow(
                                     icon = ObscuraIcons.Photos,
@@ -272,7 +277,7 @@ fun SettingsSectionScreen(
                     }
 
                     SettingsPageId.PRIVACY -> {
-                        SettingsGroupHeader("Exposure controls")
+                        SettingsGroupHeader(stringResource(R.string.settings_section_exposure))
                         SettingsGroupContainer {
                             SettingsToggleRow(
                                 icon = Icons.Rounded.VisibilityOff,
@@ -299,7 +304,7 @@ fun SettingsSectionScreen(
                             )
                         }
 
-                        SettingsGroupHeader("App launcher disguise")
+                        SettingsGroupHeader(stringResource(R.string.settings_section_disguise))
                         SettingsGroupContainer {
                             LauncherAliasManager.AliasOption.entries.forEachIndexed { idx, option ->
                                 if (idx > 0) GroupDivider()
@@ -326,7 +331,7 @@ fun SettingsSectionScreen(
                         val formattedTotal = Formatter.formatShortFileSize(context, activeBytes + trashBytes)
                         val formattedTrash = Formatter.formatShortFileSize(context, trashBytes)
 
-                        SettingsGroupHeader("Encrypted storage")
+                        SettingsGroupHeader(stringResource(R.string.settings_section_encrypted_storage))
                         SettingsGroupContainer {
                             Column(modifier = Modifier.padding(16.dp)) {
                                 Text(
@@ -343,7 +348,7 @@ fun SettingsSectionScreen(
                             }
                         }
 
-                        SettingsGroupHeader("Backup & recovery")
+                        SettingsGroupHeader(stringResource(R.string.settings_section_backup_recovery))
                         SettingsGroupContainer {
                             SettingsActionRow(
                                 icon = Icons.Rounded.Backup,
@@ -352,10 +357,73 @@ fun SettingsSectionScreen(
                                 onClick = onOpenBackupRestore
                             )
                         }
+
+                        val duplicateGroups by viewModel.duplicateGroups.collectAsState()
+                        val isScanningDuplicates by viewModel.isScanningDuplicates.collectAsState()
+                        val hasScannedDuplicates by viewModel.hasScannedDuplicates.collectAsState()
+
+                        SettingsGroupHeader(stringResource(R.string.settings_section_duplicates))
+                        SettingsGroupContainer {
+                            if (isScanningDuplicates) {
+                                Row(
+                                    modifier = Modifier.padding(16.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    ApertureSpinner(size = 20.dp)
+                                    Spacer(modifier = Modifier.width(12.dp))
+                                    Text(
+                                        text = "Checking encrypted blobs for identical copies...",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            } else {
+                                SettingsActionRow(
+                                    icon = Icons.Rounded.FileCopy,
+                                    title = stringResource(R.string.settings_find_duplicates),
+                                    description = if (duplicateGroups.isNotEmpty()) {
+                                        val extraCount = duplicateGroups.sumOf { it.items.size - 1 }
+                                        val reclaimable = Formatter.formatShortFileSize(
+                                            context,
+                                            duplicateGroups.sumOf { it.reclaimableBytes }
+                                        )
+                                        "$extraCount redundant cop${if (extraCount == 1) "y" else "ies"} found ($reclaimable reclaimable)"
+                                    } else if (hasScannedDuplicates) {
+                                        "Zero duplicate files detected. Tap to scan again."
+                                    } else {
+                                        "Scans encrypted items by size and SHA-256 digest offline."
+                                    },
+                                    onClick = viewModel::scanDuplicates
+                                )
+                                if (duplicateGroups.isNotEmpty()) {
+                                    GroupDivider()
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(16.dp),
+                                        horizontalArrangement = Arrangement.End
+                                    ) {
+                                        TextButton(onClick = viewModel::clearDuplicateResults) {
+                                            Text(stringResource(R.string.action_dismiss))
+                                        }
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Button(
+                                            onClick = viewModel::deleteAllDuplicateCopies,
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = MaterialTheme.colorScheme.error,
+                                                contentColor = MaterialTheme.colorScheme.onError
+                                            )
+                                        ) {
+                                            Text(stringResource(R.string.settings_erase_duplicates))
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
 
                     SettingsPageId.APPEARANCE -> {
-                        SettingsGroupHeader("Theme")
+                        SettingsGroupHeader(stringResource(R.string.settings_section_theme))
                         SettingsGroupContainer {
                             listOf(
                                 ThemeMode.TRUE_DARK to "True black (OLED)",
@@ -372,7 +440,7 @@ fun SettingsSectionScreen(
                         }
 
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                            SettingsGroupHeader("Color")
+                            SettingsGroupHeader(stringResource(R.string.settings_section_color))
                             SettingsGroupContainer {
                                 SettingsToggleRow(
                                     icon = Icons.Rounded.ColorLens,
@@ -386,7 +454,7 @@ fun SettingsSectionScreen(
                     }
 
                     SettingsPageId.DIAGNOSTICS -> {
-                        SettingsGroupHeader("Hardware security checks")
+                        SettingsGroupHeader(stringResource(R.string.settings_section_hardware_checks))
                         SettingsGroupContainer {
                             val d = diagnostic
                             Column(
@@ -410,7 +478,7 @@ fun SettingsSectionScreen(
                             }
                         }
 
-                        SettingsGroupHeader("About")
+                        SettingsGroupHeader(stringResource(R.string.settings_section_about))
                         SettingsGroupContainer {
                             Column(modifier = Modifier.padding(16.dp)) {
                                 Text(
@@ -451,7 +519,7 @@ fun SettingsSectionScreen(
             AlertDialog(
                 onDismissRequest = { showBiometricCoercionWarning = false },
                 containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                title = { Text("Enable biometric unlock?") },
+                title = { Text(stringResource(R.string.settings_biometrics_dialog_title)) },
                 text = {
                     Text(
                         "Biometrics always unlocks your primary vault, even when a secondary passcode exists. Disable biometrics if someone could compel biometric unlock.",
@@ -475,12 +543,12 @@ fun SettingsSectionScreen(
                             }
                         }
                     ) {
-                        Text("Enable biometrics")
+                        Text(stringResource(R.string.settings_biometrics_dialog_enable))
                     }
                 },
                 dismissButton = {
                     TextButton(onClick = { showBiometricCoercionWarning = false }) {
-                        Text("Cancel")
+                        Text(stringResource(R.string.action_cancel))
                     }
                 }
             )

@@ -24,11 +24,11 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CameraFront
 import androidx.compose.material.icons.rounded.DeleteSweep
+import com.obscura.gallery.ui.components.ApertureSpinner
 import com.obscura.gallery.ui.designsystem.ObscuraIcons
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -128,7 +128,7 @@ fun IntruderLogsScreen(
                         .padding(innerPadding),
                     contentAlignment = Alignment.Center
                 ) {
-                    CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+                    ApertureSpinner(size = 28.dp, tint = MaterialTheme.colorScheme.primary)
                 }
             }
             events.isEmpty() -> {

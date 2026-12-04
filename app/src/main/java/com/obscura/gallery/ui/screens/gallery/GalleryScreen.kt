@@ -55,7 +55,6 @@ import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
@@ -86,6 +85,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import com.obscura.gallery.ui.designsystem.ObscuraIcons
+import com.obscura.gallery.ui.designsystem.obscuraSharedMedia
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
@@ -607,7 +607,9 @@ fun GalleryScreen(
                                     EncryptedThumbnail(
                                         media = item,
                                         repository = viewModel.repository,
-                                        modifier = Modifier.fillMaxSize()
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .obscuraSharedMedia(item.id)
                                     )
 
                                     if (item.notes.isNotEmpty() || item.tags.isNotEmpty()) {

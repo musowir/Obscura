@@ -48,7 +48,6 @@ import androidx.compose.material.icons.rounded.Restore
 import com.obscura.gallery.ui.designsystem.ObscuraIcons
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -83,6 +82,7 @@ import com.obscura.gallery.core.crypto.PasscodePolicy
 import com.obscura.gallery.core.crypto.VaultBackupManager
 import com.obscura.gallery.crypto.SecureMemory
 import com.obscura.gallery.data.model.VaultSession
+import com.obscura.gallery.ui.components.ApertureSpinner
 import com.obscura.gallery.ui.designsystem.ControlShape
 import com.obscura.gallery.util.QrCodeGenerator
 import java.io.FileOutputStream
@@ -348,10 +348,9 @@ fun BackupRestoreScreen(
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 if (isExporting) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(18.dp),
-                                        strokeWidth = 2.dp,
-                                        color = MaterialTheme.colorScheme.onPrimary
+                                    ApertureSpinner(
+                                        size = 18.dp,
+                                        tint = MaterialTheme.colorScheme.onPrimary
                                     )
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Text("Encrypting backup...")
@@ -512,10 +511,9 @@ fun BackupRestoreScreen(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         if (isRestoring) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(18.dp),
-                                strokeWidth = 2.dp,
-                                color = MaterialTheme.colorScheme.onPrimary
+                            ApertureSpinner(
+                                size = 18.dp,
+                                tint = MaterialTheme.colorScheme.onPrimary
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text("Restoring vault...")

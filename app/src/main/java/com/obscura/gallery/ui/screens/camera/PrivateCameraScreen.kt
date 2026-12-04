@@ -73,7 +73,6 @@ import androidx.compose.material.icons.rounded.GridOff
 import androidx.compose.material.icons.rounded.GridOn
 import androidx.compose.material.icons.rounded.Highlight
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -111,6 +110,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import com.obscura.gallery.data.model.EncryptedMedia
 import com.obscura.gallery.data.repository.VaultRepository
+import com.obscura.gallery.ui.components.ApertureSpinner
 import com.obscura.gallery.ui.components.EncryptedThumbnail
 import com.obscura.gallery.ui.designsystem.ObscuraIcons
 import com.obscura.gallery.ui.designsystem.TabularFigures
@@ -816,10 +816,9 @@ fun PrivateCameraScreen(
                                 label = "shutterInnerColor"
                             )
                             if (isCapturing) {
-                                CircularProgressIndicator(
-                                    color = MaterialTheme.colorScheme.primary,
-                                    strokeWidth = 2.5.dp,
-                                    modifier = Modifier.size(34.dp)
+                                ApertureSpinner(
+                                    size = 34.dp,
+                                    tint = MaterialTheme.colorScheme.primary
                                 )
                             } else {
                                 Box(

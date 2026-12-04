@@ -54,6 +54,7 @@ import com.obscura.gallery.ui.designsystem.ObscuraIcons
 import com.obscura.gallery.ui.designsystem.ObscuraMotion
 import com.obscura.gallery.ui.designsystem.PhotoTileShape
 import com.obscura.gallery.ui.designsystem.TabularFigures
+import com.obscura.gallery.ui.designsystem.obscuraSharedMedia
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -235,7 +236,9 @@ fun SearchScreen(
                             EncryptedThumbnail(
                                 media = item,
                                 repository = repository,
-                                modifier = Modifier.fillMaxSize()
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .obscuraSharedMedia(item.id)
                             )
                             if (item.notes.isNotEmpty() || item.tags.isNotEmpty()) {
                                 Icon(

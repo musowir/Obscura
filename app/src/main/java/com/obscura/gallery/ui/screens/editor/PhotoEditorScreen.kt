@@ -39,7 +39,6 @@ import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -83,6 +82,7 @@ import androidx.compose.ui.unit.dp
 import com.obscura.gallery.crypto.SecureMemory
 import com.obscura.gallery.data.model.EncryptedMedia
 import com.obscura.gallery.data.repository.VaultRepository
+import com.obscura.gallery.ui.components.ApertureSpinner
 import com.obscura.gallery.ui.designsystem.ControlShape
 import com.obscura.gallery.ui.designsystem.TabularFigures
 import kotlinx.coroutines.Dispatchers
@@ -263,7 +263,7 @@ fun PhotoEditorScreen(
             ) {
                 val bmp = displayBitmap
                 if (isLoading) {
-                    CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+                    ApertureSpinner(size = 28.dp, tint = MaterialTheme.colorScheme.primary)
                 } else if (bmp == null) {
                     Text(
                         text = "Unable to decode photo preview",

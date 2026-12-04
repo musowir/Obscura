@@ -84,6 +84,7 @@ import com.obscura.gallery.ui.designsystem.ControlShape
 import com.obscura.gallery.ui.designsystem.FunctionalFavoriteDark
 import com.obscura.gallery.ui.designsystem.PhotoTileShape
 import com.obscura.gallery.ui.designsystem.TabularFigures
+import com.obscura.gallery.ui.designsystem.obscuraSharedMedia
 import com.obscura.gallery.ui.screens.gallery.GallerySortOrder
 import kotlinx.coroutines.launch
 
@@ -487,7 +488,9 @@ fun AlbumDetailScreen(
                         EncryptedThumbnail(
                             media = item,
                             repository = repository,
-                            modifier = Modifier.fillMaxSize()
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .obscuraSharedMedia(item.id)
                         )
 
                         if (item.isFavorite && !isTrash) {

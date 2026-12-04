@@ -67,7 +67,6 @@ import androidx.compose.material.icons.rounded.Slideshow
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -120,10 +119,12 @@ import com.obscura.gallery.crypto.SecureMemory
 import com.obscura.gallery.data.model.EncryptedMedia
 import com.obscura.gallery.data.model.VaultSession
 import com.obscura.gallery.data.repository.VaultRepository
+import com.obscura.gallery.ui.components.ApertureSpinner
 import com.obscura.gallery.ui.designsystem.FunctionalFavoriteDark
 import com.obscura.gallery.ui.designsystem.ObscuraIcons
 import com.obscura.gallery.ui.designsystem.TabularFigures
 import com.obscura.gallery.ui.designsystem.TrueDarkBackground
+import com.obscura.gallery.ui.designsystem.obscuraSharedMedia
 import com.obscura.gallery.util.DebugLogger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -140,10 +141,11 @@ import kotlin.math.roundToInt
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun MediaViewerScreen(
-    media: EncryptedMedia,
+    mediaId: String,
     repository: VaultRepository,
     onBack: () -> Unit,
-    mediaList: List<EncryptedMedia> = listOf(media),
+    orderedIds: List<String> = emptyList(),
+    isTrashViewer: Boolean = false,
     modifier: Modifier = Modifier,
     onEdit: (EncryptedMedia) -> Unit = {}
 ) {
@@ -155,24 +157,24 @@ fun MediaViewerScreen(
     val liveDeleted by repository.recentlyDeletedList.collectAsState()
     val snackbarHostState = remember { SnackbarHostState() }
 
-    val isTrashViewer = remember(media.id) { media.deletedAt != null }
-    var removedIds by remember(media.id) { mutableStateOf<Set<String>>(emptySet()) }
+    var removedIds by remember(mediaId) { mutableStateOf<Set<String>>(emptySet()) }
 
-    val itemsList = remember(mediaList, liveMedia, liveDeleted, media.id, removedIds) {
+    val itemsList = remember(orderedIds, liveMedia, liveDeleted, mediaId, isTrashViewer, removedIds) {
         val livePool = if (isTrashViewer) liveDeleted else liveMedia
         val liveById = livePool.associateBy { it.id }
-        val base = if (mediaList.any { it.id == media.id }) mediaList else listOf(media)
-        val updated = base.mapNotNull { item ->
-            if (item.id in removedIds) null else liveById[item.id] ?: item
-        }
-        updated.ifEmpty { listOf(media) }
+        val base = if (orderedIds.isNotEmpty()) orderedIds.mapNotNull { liveById[it] } else livePool
+        base.filter { it.id !in removedIds }
     }
-    val initialIndex = remember(media.id) {
-        itemsList.indexOfFirst { it.id == media.id }.coerceAtLeast(0)
+    if (itemsList.isEmpty()) {
+        LaunchedEffect(Unit) { onBack() }
+        return
+    }
+    val initialIndex = remember(mediaId) {
+        itemsList.indexOfFirst { it.id == mediaId }.coerceAtLeast(0)
     }
     val pagerState = rememberPagerState(initialPage = initialIndex) { itemsList.size }
     val filmstripListState = rememberLazyListState()
-    val currentMedia = itemsList.getOrElse(pagerState.currentPage.coerceIn(0, itemsList.lastIndex)) { media }
+    val currentMedia = itemsList[pagerState.currentPage.coerceIn(0, itemsList.lastIndex)]
 
     var showHud by remember { mutableStateOf(true) }
     var showMetadataSheet by remember { mutableStateOf(false) }
@@ -316,6 +318,7 @@ fun MediaViewerScreen(
                     EncryptedImagePage(
                         media = pageMedia,
                         repository = repository,
+                        isActivePage = (page == pagerState.currentPage),
                         onToggleHud = { showHud = !showHud },
                         onZoomChanged = { zoomed ->
                             if (page == pagerState.currentPage) {
@@ -807,6 +810,7 @@ fun MediaViewerScreen(
 private fun EncryptedImagePage(
     media: EncryptedMedia,
     repository: VaultRepository,
+    isActivePage: Boolean,
     onToggleHud: () -> Unit,
     onZoomChanged: (Boolean) -> Unit,
     onBack: () -> Unit
@@ -955,6 +959,7 @@ private fun EncryptedImagePage(
                     contentScale = ContentScale.Fit,
                     modifier = Modifier
                         .fillMaxSize()
+                        .obscuraSharedMedia(media.id, enabled = isActivePage)
                         .graphicsLayer(
                             scaleX = scale,
                             scaleY = scale,
@@ -991,10 +996,9 @@ private fun EncryptedImagePage(
         }
         isLoading -> {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(
-                    color = MaterialTheme.colorScheme.primary,
-                    strokeWidth = 2.dp,
-                    modifier = Modifier.size(32.dp)
+                ApertureSpinner(
+                    size = 32.dp,
+                    tint = MaterialTheme.colorScheme.primary
                 )
             }
         }
@@ -1274,9 +1278,9 @@ private fun EncryptedVideoPage(
                 }
             }
             else -> {
-                CircularProgressIndicator(
-                    color = MaterialTheme.colorScheme.primary,
-                    strokeWidth = 2.dp
+                ApertureSpinner(
+                    size = 28.dp,
+                    tint = MaterialTheme.colorScheme.primary
                 )
             }
         }

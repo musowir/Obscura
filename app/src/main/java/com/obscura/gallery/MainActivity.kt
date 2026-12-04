@@ -13,7 +13,7 @@ import android.provider.MediaStore
 import android.provider.Settings
 import android.util.Base64
 import android.view.WindowManager
-import androidx.activity.compose.BackHandler
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.IntentSenderRequest
@@ -24,6 +24,8 @@ import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -67,10 +69,12 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -97,11 +101,14 @@ import com.obscura.gallery.crypto.SecureMemory
 import com.obscura.gallery.data.model.EncryptedMedia
 import com.obscura.gallery.data.model.VaultSession
 import com.obscura.gallery.ui.designsystem.FloatingToolbarShape
+import com.obscura.gallery.ui.designsystem.LocalAnimatedVisibilityScope
+import com.obscura.gallery.ui.designsystem.LocalSharedTransitionScope
 import com.obscura.gallery.ui.designsystem.ObscuraIcons
 import com.obscura.gallery.ui.designsystem.ObscuraMotion
 import com.obscura.gallery.ui.designsystem.ObscuraTheme
 import com.obscura.gallery.ui.designsystem.TrueDarkBackground
 import com.obscura.gallery.ui.navigation.Screen
+import com.obscura.gallery.ui.navigation.VaultBackStack
 import com.obscura.gallery.ui.screens.albums.AlbumDetailScreen
 import com.obscura.gallery.ui.screens.albums.AlbumsScreen
 import com.obscura.gallery.ui.screens.camera.PrivateCameraScreen
@@ -119,6 +126,7 @@ import com.obscura.gallery.util.DebugLogger
 import com.obscura.gallery.util.LauncherAliasManager
 import com.obscura.gallery.util.SilentIntruderCapture
 import java.util.concurrent.Executor
+import kotlin.coroutines.cancellation.CancellationException
 
 class MainActivity : FragmentActivity() {
 
@@ -184,6 +192,7 @@ class MainActivity : FragmentActivity() {
         pickDocLauncher.launch(arrayOf("image/*", "video/*"))
     }
 
+    @OptIn(ExperimentalSharedTransitionApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
@@ -256,7 +265,8 @@ class MainActivity : FragmentActivity() {
                 val recoveryRequiredMsg by repository.recoveryRequired.collectAsState()
                 val pendingDeletionUris by galleryViewModel.urisPendingDeletion.collectAsState()
 
-                var currentScreen by remember { mutableStateOf<Screen>(Screen.Gallery) }
+                val backStack = remember { VaultBackStack(Screen.Gallery) }
+                val currentScreen = backStack.current
                 var hasLegacyInstall by remember {
                     mutableStateOf(LegacyInstallDetector.isLegacyV1Detected(this@MainActivity))
                 }
@@ -353,7 +363,7 @@ class MainActivity : FragmentActivity() {
                                     LockScreen(
                                         preferences = preferences,
                                         repository = repository,
-                                        onUnlocked = { currentScreen = Screen.Gallery },
+                                        onUnlocked = { backStack.reset(Screen.Gallery) },
                                         onBiometricRequest = { onAuthenticated, onCancelled, onKeyLost ->
                                             launchBiometricPrompt(onAuthenticated, onCancelled, onKeyLost)
                                         },
@@ -364,9 +374,20 @@ class MainActivity : FragmentActivity() {
                                 }
                             } else {
                         val isSelectionMode by galleryViewModel.isSelectionMode.collectAsState()
-                        var viewerReturnScreen by remember { mutableStateOf<Screen>(Screen.Gallery) }
-                        var viewerSourceList by remember { mutableStateOf<List<EncryptedMedia>>(emptyList()) }
                         var showQuickAddMenu by remember { mutableStateOf(false) }
+                        var predictiveBackProgress by remember { mutableFloatStateOf(0f) }
+
+                        PredictiveBackHandler(enabled = backStack.canPop) { progress ->
+                            try {
+                                progress.collect { backEvent ->
+                                    predictiveBackProgress = backEvent.progress
+                                }
+                                predictiveBackProgress = 0f
+                                backStack.pop()
+                            } catch (_: CancellationException) {
+                                predictiveBackProgress = 0f
+                            }
+                        }
 
                         val showFloatingToolbar = (currentScreen is Screen.Gallery ||
                             currentScreen is Screen.Albums ||
@@ -377,6 +398,12 @@ class MainActivity : FragmentActivity() {
                             modifier = Modifier
                                 .fillMaxSize()
                                 .background(MaterialTheme.colorScheme.background)
+                                .graphicsLayer {
+                                    val s = 1f - 0.06f * predictiveBackProgress
+                                    scaleX = s
+                                    scaleY = s
+                                    alpha = 1f - 0.10f * predictiveBackProgress
+                                }
                         ) {
                             val reducedMotion = remember {
                                 try {
@@ -389,6 +416,8 @@ class MainActivity : FragmentActivity() {
                                     false
                                 }
                             }
+                            SharedTransitionLayout {
+                                CompositionLocalProvider(LocalSharedTransitionScope provides this) {
                             AnimatedContent(
                                 targetState = currentScreen,
                                 transitionSpec = {
@@ -447,95 +476,107 @@ class MainActivity : FragmentActivity() {
                                 },
                                 contentKey = {
                                     when (it) {
-                                        is Screen.AlbumDetail -> "AlbumDetail_${it.album.id}"
+                                        is Screen.AlbumDetail -> "AlbumDetail_${it.albumId}"
+                                        is Screen.SettingsSection -> "SettingsSection_${it.sectionId}"
                                         else -> it::class
                                     }
                                 },
                                 label = "ScreenTransition"
                             ) { screen ->
+                                CompositionLocalProvider(LocalAnimatedVisibilityScope provides this) {
                                 when (screen) {
                                     is Screen.Gallery -> {
                                         GalleryScreen(
                                             viewModel = galleryViewModel,
                                             onPhotoClick = { media, list ->
-                                                viewerReturnScreen = Screen.Gallery
-                                                viewerSourceList = list
-                                                currentScreen = Screen.Viewer(media, list)
+                                                backStack.navigate(
+                                                    Screen.Viewer(
+                                                        mediaId = media.id,
+                                                        orderedIds = list.map { it.id }
+                                                    )
+                                                )
                                             },
-                                            onLockRequested = { currentScreen = Screen.Gallery },
+                                            onLockRequested = { backStack.reset(Screen.Gallery) },
                                             onLaunchPicker = { launchPhotoPicker() },
                                             onLaunchDocPicker = { launchDocumentPicker() },
-                                            onLaunchCamera = { currentScreen = Screen.Camera }
+                                            onLaunchCamera = { backStack.navigate(Screen.Camera) }
                                         )
                                     }
                                     is Screen.Albums -> {
-                                        BackHandler { currentScreen = Screen.Gallery }
                                         AlbumsScreen(
                                             repository = repository,
-                                            onAlbumClick = { album -> currentScreen = Screen.AlbumDetail(album) }
-                                        )
-                                    }
-                                    is Screen.AlbumDetail -> {
-                                        BackHandler { currentScreen = Screen.Albums }
-                                        AlbumDetailScreen(
-                                            album = screen.album,
-                                            repository = repository,
-                                            onPhotoClick = { media, list ->
-                                                viewerReturnScreen = Screen.AlbumDetail(screen.album)
-                                                viewerSourceList = list
-                                                currentScreen = Screen.Viewer(media, list)
-                                            },
-                                            onBack = { currentScreen = Screen.Albums },
-                                            onImportToAlbum = { targetAlbumId ->
-                                                launchPhotoPicker(targetAlbumId)
+                                            onAlbumClick = { album ->
+                                                backStack.navigate(Screen.AlbumDetail(album.id))
                                             }
                                         )
                                     }
+                                    is Screen.AlbumDetail -> {
+                                        val albums by repository.albums.collectAsState()
+                                        val resolvedAlbum = albums.firstOrNull { it.id == screen.albumId }
+                                        if (resolvedAlbum != null) {
+                                            AlbumDetailScreen(
+                                                album = resolvedAlbum,
+                                                repository = repository,
+                                                onPhotoClick = { media, list ->
+                                                    backStack.navigate(
+                                                        Screen.Viewer(
+                                                            mediaId = media.id,
+                                                            albumId = screen.albumId,
+                                                            orderedIds = list.map { it.id },
+                                                            isTrash = (screen.albumId == EncryptedMedia.TRASH_ALBUM_ID)
+                                                        )
+                                                    )
+                                                },
+                                                onBack = { backStack.pop() },
+                                                onImportToAlbum = { targetAlbumId ->
+                                                    launchPhotoPicker(targetAlbumId)
+                                                }
+                                            )
+                                        } else {
+                                            LaunchedEffect(Unit) { backStack.pop() }
+                                        }
+                                    }
                                     is Screen.Search -> {
-                                        BackHandler { currentScreen = Screen.Gallery }
                                         SearchScreen(
                                             repository = repository,
                                             onPhotoClick = { media, list ->
-                                                viewerReturnScreen = Screen.Search
-                                                viewerSourceList = list
-                                                currentScreen = Screen.Viewer(media, list)
+                                                backStack.navigate(
+                                                    Screen.Viewer(
+                                                        mediaId = media.id,
+                                                        orderedIds = list.map { it.id }
+                                                    )
+                                                )
                                             }
                                         )
                                     }
                                     is Screen.Viewer -> {
-                                        BackHandler { currentScreen = viewerReturnScreen }
                                         MediaViewerScreen(
-                                            media = screen.media,
-                                            mediaList = screen.sourceList,
+                                            mediaId = screen.mediaId,
+                                            orderedIds = screen.orderedIds,
+                                            isTrashViewer = screen.isTrash,
                                             repository = repository,
-                                            onBack = { currentScreen = viewerReturnScreen },
-                                            onEdit = { media -> currentScreen = Screen.Editor(media) }
+                                            onBack = { backStack.pop() },
+                                            onEdit = { media -> backStack.navigate(Screen.Editor(media.id)) }
                                         )
                                     }
                                     is Screen.Editor -> {
-                                        val activeContext = viewerSourceList.ifEmpty { repository.mediaList.value }
-                                        BackHandler {
-                                            currentScreen = Screen.Viewer(screen.media, activeContext)
-                                        }
-                                        PhotoEditorScreen(
-                                            media = screen.media,
-                                            vaultRepository = repository,
-                                            onBack = {
-                                                currentScreen = Screen.Viewer(screen.media, activeContext)
-                                            },
-                                            onSaved = { saved ->
-                                                val updatedList = if (activeContext.any { it.id == saved.id }) {
-                                                    activeContext.map { if (it.id == saved.id) saved else it }
-                                                } else {
-                                                    listOf(saved) + activeContext
+                                        val allMedia by repository.mediaList.collectAsState()
+                                        val targetMedia = allMedia.firstOrNull { it.id == screen.mediaId }
+                                        if (targetMedia != null) {
+                                            PhotoEditorScreen(
+                                                media = targetMedia,
+                                                vaultRepository = repository,
+                                                onBack = { backStack.pop() },
+                                                onSaved = { saved ->
+                                                    backStack.pop()
+                                                    backStack.replaceTop(Screen.Viewer(mediaId = saved.id))
                                                 }
-                                                viewerSourceList = updatedList
-                                                currentScreen = Screen.Viewer(saved, updatedList)
-                                            }
-                                        )
+                                            )
+                                        } else {
+                                            LaunchedEffect(Unit) { backStack.pop() }
+                                        }
                                     }
                                     is Screen.Camera -> {
-                                        BackHandler { currentScreen = Screen.Gallery }
                                         val vaultMedia by galleryViewModel.mediaList.collectAsState()
                                         PrivateCameraScreen(
                                             cameraTempDir = repository.cameraTempDir,
@@ -545,24 +586,26 @@ class MainActivity : FragmentActivity() {
                                             onVideoCaptured = { file ->
                                                 galleryViewModel.importCapturedVideo(file)
                                             },
-                                            onClose = { currentScreen = Screen.Gallery },
+                                            onClose = { backStack.pop() },
                                             latestMedia = vaultMedia.firstOrNull(),
                                             repository = repository,
                                             onOpenMedia = { media ->
-                                                viewerReturnScreen = Screen.Camera
-                                                viewerSourceList = vaultMedia
-                                                currentScreen = Screen.Viewer(media, vaultMedia)
+                                                backStack.navigate(
+                                                    Screen.Viewer(
+                                                        mediaId = media.id,
+                                                        orderedIds = vaultMedia.map { it.id }
+                                                    )
+                                                )
                                             }
                                         )
                                     }
                                     is Screen.Settings -> {
-                                        BackHandler { currentScreen = Screen.Gallery }
                                         SettingsScreen(
                                             preferences = preferences,
-                                            onBack = { currentScreen = Screen.Gallery },
-                                            onLockRequested = { currentScreen = Screen.Gallery },
-                                            onOpenIntruderLogs = { currentScreen = Screen.IntruderLogs },
-                                            onOpenBackupRestore = { currentScreen = Screen.BackupRestore },
+                                            onBack = { backStack.switchTab(Screen.Gallery) },
+                                            onLockRequested = { backStack.reset(Screen.Gallery) },
+                                            onOpenIntruderLogs = { backStack.navigate(Screen.IntruderLogs) },
+                                            onOpenBackupRestore = { backStack.navigate(Screen.BackupRestore) },
                                             onBiometricEnroll = { vmkCopy, onDone ->
                                                 launchBiometricEnrollment(vmkCopy, onDone)
                                             },
@@ -578,33 +621,38 @@ class MainActivity : FragmentActivity() {
                                         )
                                     }
                                     is Screen.IntruderLogs -> {
-                                        BackHandler { currentScreen = Screen.Settings }
                                         IntruderLogsScreen(
                                             repository = repository,
-                                            onBack = { currentScreen = Screen.Settings }
+                                            onBack = { backStack.pop() }
                                         )
                                     }
                                     is Screen.BackupRestore -> {
-                                        BackHandler { currentScreen = Screen.Settings }
                                         BackupRestoreScreen(
                                             isRestoreOnly = false,
-                                            onRestoredAndUnlocked = { currentScreen = Screen.Gallery },
-                                            onBack = { currentScreen = Screen.Settings }
+                                            onRestoredAndUnlocked = { backStack.reset(Screen.Gallery) },
+                                            onBack = { backStack.pop() }
                                         )
                                     }
                                     else -> {
                                         GalleryScreen(
                                             viewModel = galleryViewModel,
                                             onPhotoClick = { media, list ->
-                                                viewerReturnScreen = Screen.Gallery
-                                                currentScreen = Screen.Viewer(media, list)
+                                                backStack.navigate(
+                                                    Screen.Viewer(
+                                                        mediaId = media.id,
+                                                        orderedIds = list.map { it.id }
+                                                    )
+                                                )
                                             },
-                                            onLockRequested = { currentScreen = Screen.Gallery },
+                                            onLockRequested = { backStack.reset(Screen.Gallery) },
                                             onLaunchPicker = { launchPhotoPicker() },
                                             onLaunchDocPicker = { launchDocumentPicker() },
-                                            onLaunchCamera = { currentScreen = Screen.Camera }
+                                            onLaunchCamera = { backStack.navigate(Screen.Camera) }
                                         )
                                     }
+                                }
+                                }
+                            }
                                 }
                             }
 
@@ -660,12 +708,14 @@ class MainActivity : FragmentActivity() {
                                     LiquidFloatingNavBar(
                                         selectedIndex = activeTabIndex,
                                         onSelect = { idx ->
-                                            currentScreen = when (idx) {
-                                                0 -> Screen.Gallery
-                                                1 -> Screen.Albums
-                                                2 -> Screen.Search
-                                                else -> Screen.Settings
-                                            }
+                                            backStack.switchTab(
+                                                when (idx) {
+                                                    0 -> Screen.Gallery
+                                                    1 -> Screen.Albums
+                                                    2 -> Screen.Search
+                                                    else -> Screen.Settings
+                                                }
+                                            )
                                         },
                                         modifier = Modifier.weight(1f)
                                     )
@@ -718,7 +768,7 @@ class MainActivity : FragmentActivity() {
                                                 },
                                                 onClick = {
                                                     showQuickAddMenu = false
-                                                    currentScreen = Screen.Camera
+                                                    backStack.navigate(Screen.Camera)
                                                 }
                                             )
                                             DropdownMenuItem(
@@ -771,7 +821,7 @@ class MainActivity : FragmentActivity() {
                                 confirmButton = {
                                     TextButton(onClick = {
                                         repository.dismissRecoveryNotice()
-                                        currentScreen = Screen.BackupRestore
+                                        backStack.navigate(Screen.BackupRestore)
                                     }) {
                                         Text("Open recovery")
                                     }

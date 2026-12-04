@@ -3,19 +3,20 @@ package com.obscura.gallery.ui.screens.gallery
 import android.app.Application
 import android.content.Context
 import android.net.Uri
-import android.os.ParcelFileDescriptor
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkManager
+import androidx.work.workDataOf
 import com.obscura.gallery.ObscuraApp
-import com.obscura.gallery.core.session.ExemptionType
-import com.obscura.gallery.core.session.VaultSessionManager
 import com.obscura.gallery.data.model.Album
 import com.obscura.gallery.data.model.EncryptedMedia
 import com.obscura.gallery.data.model.VaultSession
 import com.obscura.gallery.data.repository.VaultPreferences
 import com.obscura.gallery.data.repository.VaultRepository
 import com.obscura.gallery.util.DebugLogger
-import kotlinx.coroutines.Dispatchers
+import com.obscura.gallery.workers.ImportBatchRegistry
+import com.obscura.gallery.workers.MediaImportWorker
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -23,12 +24,10 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.takeWhile
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import java.io.ByteArrayInputStream
 import java.io.File
-import java.io.FileInputStream
-import java.io.InputStream
 
 enum class GallerySortOrder(val label: String) {
     NEWEST("Newest first"),
@@ -186,110 +185,57 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun importUris(
-        context: Context,
+        @Suppress("UNUSED_PARAMETER") context: Context,
         uris: List<Uri>,
         albumId: String = EncryptedMedia.DEFAULT_ALBUM_ID
     ) {
-        // Launch on application scope with exemption token so background switches don't drop in-flight imports (S-10)
+        if (uris.isEmpty()) return
+        val batchId = ImportBatchRegistry.enqueue(uris, albumId)
+        val workRequest = OneTimeWorkRequestBuilder<MediaImportWorker>()
+            .setInputData(workDataOf(MediaImportWorker.KEY_BATCH_ID to batchId))
+            .build()
+
+        val workManager = WorkManager.getInstance(app)
+        _isImporting.value = true
+        _importProgress.value = 0 to uris.size
+        VaultSession.isPickerActive = true
+        DebugLogger.i("GalleryVM", "Enqueued MediaImportWorker batch=$batchId (${uris.size} URIs)")
+
+        workManager.enqueue(workRequest)
+
         app.appScope.launch {
-            _isImporting.value = true
-            _importProgress.value = 0 to uris.size
-            var importedCount = 0
-            val errors = mutableListOf<String>()
-            val successfullyImportedUris = mutableListOf<Uri>()
-
-            DebugLogger.i("GalleryVM", "importUris started: received ${uris.size} URIs to import")
-
-            VaultSession.isPickerActive = true
-            val exemption = VaultSessionManager.acquireExemption(ExemptionType.SYSTEM_PICKER)
-
             try {
-                val contentResolver = context.contentResolver
-
-                withContext(Dispatchers.IO) {
-                    for ((index, uri) in uris.withIndex()) {
-                        _importProgress.value = (index + 1) to uris.size
-                        DebugLogger.d("GalleryVM", "Processing URI #${index + 1}/${uris.size}: $uri (scheme=${uri.scheme}, authority=${uri.authority})")
-                        try {
-                            val mimeType = try {
-                                contentResolver.getType(uri)
-                            } catch (e: Exception) {
-                                DebugLogger.w("GalleryVM", "contentResolver.getType failed for $uri: ${e.message}")
-                                null
-                            } ?: "image/jpeg"
-                            DebugLogger.d("GalleryVM", "Resolved MIME type for URI #${index + 1}: $mimeType")
-
-                            // Robust input stream acquisition: try openInputStream, fallback to openFileDescriptor
-                            var streamMethod = "openInputStream"
-                            val stream: InputStream? = try {
-                                contentResolver.openInputStream(uri)
-                            } catch (e: Exception) {
-                                DebugLogger.w("GalleryVM", "openInputStream threw exception for $uri: ${e.javaClass.simpleName} - ${e.message}")
-                                null
-                            } ?: try {
-                                streamMethod = "openFileDescriptor"
-                                contentResolver.openFileDescriptor(uri, "r")?.let { pfd ->
-                                    DebugLogger.d("GalleryVM", "openFileDescriptor succeeded for $uri, statSize=${pfd.statSize}")
-                                    ParcelFileDescriptor.AutoCloseInputStream(pfd)
-                                }
-                            } catch (e: Exception) {
-                                DebugLogger.w("GalleryVM", "openFileDescriptor also threw exception for $uri: ${e.javaClass.simpleName} - ${e.message}")
-                                null
-                            }
-
-                            if (stream == null) {
-                                val err = "Could not open stream for photo #${index + 1} ($uri)"
-                                DebugLogger.e("GalleryVM", err)
-                                errors.add(err)
-                                continue
-                            }
-
-                            DebugLogger.d("GalleryVM", "Stream obtained via $streamMethod for URI #${index + 1}, passing to repository.importImage")
-
-                            val result = stream.use { inStream ->
-                                if (mimeType.startsWith("video/", ignoreCase = true)) {
-                                    repository.importVideoFromUri(uri, inStream, mimeType, albumId)
-                                } else {
-                                    repository.importImage(inStream, mimeType, albumId)
-                                }
-                            }
-
-                            if (result != null) {
-                                importedCount++
-                                successfullyImportedUris.add(uri)
-                                DebugLogger.i("GalleryVM", "Imported photo #${index + 1} successfully: id=${result.id}, size=${result.sizeBytes}")
-                            } else {
-                                val err = "Encryption failed for photo #${index + 1} (repository returned null)"
-                                DebugLogger.e("GalleryVM", err)
-                                errors.add(err)
-                            }
-                        } catch (t: Throwable) {
-                            val err = "Photo #${index + 1}: ${t.javaClass.simpleName} ${t.message ?: ""}".trim()
-                            DebugLogger.e("GalleryVM", "Error importing photo #${index + 1}: $uri", t)
-                            errors.add(err)
+                var finishedObserved = false
+                workManager.getWorkInfoByIdFlow(workRequest.id)
+                    .takeWhile { info -> !finishedObserved && info != null }
+                    .collect { info ->
+                        if (info == null) return@collect
+                        val cur = info.progress.getInt(MediaImportWorker.KEY_CURRENT, 0)
+                        val tot = info.progress.getInt(MediaImportWorker.KEY_TOTAL, uris.size)
+                        if (cur > 0) {
+                            _importProgress.value = cur to tot
+                        }
+                        if (info.state.isFinished) {
+                            finishedObserved = true
                         }
                     }
-                }
             } finally {
-                exemption.release()
                 _isImporting.value = false
                 _importProgress.value = null
                 VaultSession.isPickerActive = false
-                VaultSession.updateInteraction()
-                DebugLogger.i("GalleryVM", "importUris finished: total imported=$importedCount, total failed=${errors.size}")
-            }
-
-            if (importedCount > 0) {
-                val errSuffix = if (errors.isNotEmpty()) ", ${errors.size} failed" else ""
-                _importMessage.value = "Moved $importedCount item${if (importedCount == 1) "" else "s"} to Obscura$errSuffix"
-
-                if (preferences.isMoveModeEnabled && successfullyImportedUris.isNotEmpty()) {
-                    _urisPendingDeletion.value = successfullyImportedUris
+                val outcome = ImportBatchRegistry.takeOutcome(batchId)
+                if (outcome != null && outcome.importedCount > 0) {
+                    val errSuffix = if (outcome.errorCount > 0) ", ${outcome.errorCount} failed" else ""
+                    _importMessage.value =
+                        "Moved ${outcome.importedCount} item${if (outcome.importedCount == 1) "" else "s"} to Obscura$errSuffix"
+                    if (preferences.isMoveModeEnabled && outcome.importedUris.isNotEmpty()) {
+                        _urisPendingDeletion.value = outcome.importedUris
+                    }
+                } else if (outcome?.firstError != null) {
+                    _importMessage.value = outcome.firstError
+                } else {
+                    _importMessage.value = "No media could be imported"
                 }
-            } else if (errors.isNotEmpty()) {
-                _importMessage.value = errors.first()
-            } else {
-                _importMessage.value = "No media could be imported"
             }
         }
     }

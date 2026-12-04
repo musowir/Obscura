@@ -60,6 +60,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -71,9 +72,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -109,8 +108,8 @@ fun BackupRestoreScreen(
     val context = LocalContext.current
     val app = context.applicationContext as ObscuraApp
     val scope = rememberCoroutineScope()
-    val clipboard = LocalClipboardManager.current
     val snackbarHostState = remember { SnackbarHostState() }
+    val isUnlocked by VaultSession.isUnlocked.collectAsState()
 
     // Backup export state
     var pendingRecoveryKey by remember { mutableStateOf<String?>(null) }
@@ -193,7 +192,7 @@ fun BackupRestoreScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(20.dp)
         ) {
-            if (!isRestoreOnly && VaultSession.isUnlocked.value) {
+            if (!isRestoreOnly && isUnlocked) {
                 // Export Encrypted Backup Section
                 Surface(
                     shape = ControlShape,
@@ -307,17 +306,11 @@ fun BackupRestoreScreen(
                                                 }
                                                 if (cm != null) {
                                                     cm.setPrimaryClip(clip)
-                                                } else {
-                                                    clipboard.setText(AnnotatedString(recoveryKey))
                                                 }
                                                 scope.launch {
                                                     snackbarHostState.showSnackbar("Copied as sensitive clipboard item (clears in 45s)")
                                                     delay(45_000L)
-                                                    if (cm != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                                                        cm.clearPrimaryClip()
-                                                    } else {
-                                                        clipboard.setText(AnnotatedString(""))
-                                                    }
+                                                    cm?.clearPrimaryClip()
                                                 }
                                             }
                                         ) {

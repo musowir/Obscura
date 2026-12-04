@@ -228,7 +228,7 @@ fun SearchScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .aspectRatio(1f)
-                                .animateItemPlacement()
+                                .animateItem()
                                 .clip(PhotoTileShape)
                                 .clickable { onPhotoClick(item, filteredList) }
                         ) {

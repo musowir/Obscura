@@ -215,7 +215,7 @@ fun AlbumsScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .animateItemPlacement()
+                        .animateItem()
                         .clickable { onAlbumClick(album) }
                 ) {
                     Box(

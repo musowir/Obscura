@@ -11,6 +11,7 @@ import com.obscura.gallery.core.keystore.KeystoreManager
 import com.obscura.gallery.core.session.VaultSessionManager
 import com.obscura.gallery.data.repository.VaultPreferences
 import com.obscura.gallery.data.repository.VaultRepository
+import com.obscura.gallery.workers.ImportBatchRegistry
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -96,6 +97,7 @@ class ObscuraApp : Application(), Application.ActivityLifecycleCallbacks {
 
         // Register memory cleaner callback with VaultSessionManager
         VaultSessionManager.registerMemoryCleaner {
+            ImportBatchRegistry.clearAll()
             repository.purgeMemoryCache()
             repository.sweepCameraTempDir()
         }

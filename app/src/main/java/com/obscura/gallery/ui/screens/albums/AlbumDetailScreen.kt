@@ -459,7 +459,7 @@ fun AlbumDetailScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .aspectRatio(1f)
-                            .animateItemPlacement()
+                            .animateItem()
                             .graphicsLayer {
                                 scaleX = tileScale
                                 scaleY = tileScale

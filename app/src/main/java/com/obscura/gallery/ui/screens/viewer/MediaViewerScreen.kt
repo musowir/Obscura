@@ -4,13 +4,19 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.BitmapRegionDecoder
 import android.graphics.Rect
-import android.graphics.SurfaceTexture
-import android.media.MediaPlayer
 import android.net.Uri
-import android.view.Surface
 import android.view.TextureView
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.OptIn as AndroidOptIn
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.VideoSize
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSource
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
@@ -114,6 +120,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.foundation.layout.offset
 import com.obscura.gallery.ObscuraApp
+import com.obscura.gallery.core.crypto.EncryptedMedia3DataSource
 import com.obscura.gallery.core.crypto.EncryptedMediaDataSource
 import com.obscura.gallery.crypto.SecureMemory
 import com.obscura.gallery.data.model.EncryptedMedia
@@ -1027,6 +1034,7 @@ private fun EncryptedImagePage(
     }
 }
 
+@AndroidOptIn(UnstableApi::class)
 @Composable
 private fun EncryptedVideoPage(
     media: EncryptedMedia,
@@ -1037,8 +1045,9 @@ private fun EncryptedVideoPage(
     onToggleHud: () -> Unit,
     onBack: () -> Unit
 ) {
+    val context = LocalContext.current
     var dataSource by remember(media.id) { mutableStateOf<EncryptedMediaDataSource?>(null) }
-    var mediaPlayer by remember(media.id) { mutableStateOf<MediaPlayer?>(null) }
+    var exoPlayer by remember(media.id) { mutableStateOf<ExoPlayer?>(null) }
     var isPrepared by remember(media.id) { mutableStateOf(false) }
     var isPlaying by remember(media.id) { mutableStateOf(false) }
     var isMuted by remember(media.id) { mutableStateOf(false) }
@@ -1055,23 +1064,55 @@ private fun EncryptedVideoPage(
         val source = repository.createEncryptedMediaDataSource(media)
         if (source == null) {
             loadError = true
-        } else {
-            dataSource = source
+            return@LaunchedEffect
+        }
+        dataSource = source
+        val factory = DataSource.Factory { EncryptedMedia3DataSource(source) }
+        val player = ExoPlayer.Builder(context)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(factory))
+            .build()
+        player.addListener(object : Player.Listener {
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == Player.STATE_READY) {
+                    isPrepared = true
+                    durationMs = player.duration.coerceAtLeast(1L).toInt()
+                } else if (playbackState == Player.STATE_ENDED) {
+                    isPlaying = false
+                    positionMs = durationMs
+                }
+            }
+
+            override fun onIsPlayingChanged(playing: Boolean) {
+                isPlaying = playing
+            }
+
+            override fun onVideoSizeChanged(videoSize: VideoSize) {
+                if (videoSize.width > 0 && videoSize.height > 0) {
+                    videoAspect = videoSize.width.toFloat() / videoSize.height.toFloat()
+                }
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                DebugLogger.e("VideoPlayer", "Media3 ExoPlayer error: ${error.errorCodeName}", error)
+                loadError = true
+            }
+        })
+        player.setMediaItem(MediaItem.fromUri("obscura://media/${media.id}"))
+        player.playWhenReady = isActivePage
+        player.prepare()
+        exoPlayer = player
+    }
+
+    LaunchedEffect(isActivePage, exoPlayer) {
+        val player = exoPlayer ?: return@LaunchedEffect
+        if (!isActivePage && player.isPlaying) {
+            player.pause()
         }
     }
 
-    LaunchedEffect(isActivePage) {
-        if (!isActivePage && mediaPlayer?.isPlaying == true) {
-            mediaPlayer?.pause()
-            isPlaying = false
-        }
-    }
-
-    LaunchedEffect(isPlaying, isPrepared) {
+    LaunchedEffect(isPlaying, isPrepared, exoPlayer) {
         while (isPlaying && isPrepared) {
-            try {
-                positionMs = mediaPlayer?.currentPosition ?: positionMs
-            } catch (_: Exception) {}
+            positionMs = exoPlayer?.currentPosition?.toInt() ?: positionMs
             delay(250L)
         }
     }
@@ -1079,12 +1120,9 @@ private fun EncryptedVideoPage(
     DisposableEffect(media.id) {
         onDispose {
             try {
-                mediaPlayer?.stop()
+                exoPlayer?.release()
             } catch (_: Exception) {}
-            try {
-                mediaPlayer?.release()
-            } catch (_: Exception) {}
-            mediaPlayer = null
+            exoPlayer = null
             try {
                 dataSource?.close()
             } catch (_: Exception) {}
@@ -1108,51 +1146,16 @@ private fun EncryptedVideoPage(
                     Button(onClick = onBack) { Text("Back to photos") }
                 }
             }
-            dataSource != null -> {
-                val source = dataSource!!
+            exoPlayer != null -> {
+                val activePlayer = exoPlayer!!
                 AndroidView(
                     factory = { ctx ->
-                        TextureView(ctx).apply {
-                            surfaceTextureListener = object : TextureView.SurfaceTextureListener {
-                                override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) {
-                                    val surface = Surface(st)
-                                    val player = MediaPlayer()
-                                    try {
-                                        player.setDataSource(source)
-                                        player.setSurface(surface)
-                                        player.setOnPreparedListener { mp ->
-                                            isPrepared = true
-                                            durationMs = mp.duration.coerceAtLeast(1)
-                                            if (mp.videoWidth > 0 && mp.videoHeight > 0) {
-                                                videoAspect = mp.videoWidth.toFloat() / mp.videoHeight.toFloat()
-                                            }
-                                            if (isActivePage) {
-                                                mp.start()
-                                                isPlaying = true
-                                            }
-                                        }
-                                        player.setOnCompletionListener {
-                                            isPlaying = false
-                                            positionMs = durationMs
-                                        }
-                                        player.setOnErrorListener { _, what, extra ->
-                                            DebugLogger.e("VideoPlayer", "MediaPlayer error what=$what extra=$extra")
-                                            loadError = true
-                                            true
-                                        }
-                                        player.prepareAsync()
-                                        mediaPlayer = player
-                                    } catch (e: Exception) {
-                                        DebugLogger.e("VideoPlayer", "Failed preparing EncryptedMediaDataSource", e)
-                                        loadError = true
-                                    }
-                                }
-
-                                override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) {}
-                                override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean = true
-                                override fun onSurfaceTextureUpdated(st: SurfaceTexture) {}
-                            }
+                        TextureView(ctx).also { tv ->
+                            activePlayer.setVideoTextureView(tv)
                         }
+                    },
+                    update = { tv ->
+                        activePlayer.setVideoTextureView(tv)
                     },
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1168,13 +1171,13 @@ private fun EncryptedVideoPage(
                     Box(modifier = Modifier.fillMaxSize()) {
                         IconButton(
                             onClick = {
-                                val mp = mediaPlayer ?: return@IconButton
-                                if (isPlaying) {
-                                    mp.pause()
-                                    isPlaying = false
+                                if (activePlayer.isPlaying) {
+                                    activePlayer.pause()
                                 } else {
-                                    mp.start()
-                                    isPlaying = true
+                                    if (activePlayer.playbackState == Player.STATE_ENDED) {
+                                        activePlayer.seekTo(0L)
+                                    }
+                                    activePlayer.play()
                                 }
                             },
                             modifier = Modifier
@@ -1215,7 +1218,7 @@ private fun EncryptedVideoPage(
                                 value = positionMs.toFloat().coerceIn(0f, durationMs.toFloat().coerceAtLeast(1f)),
                                 onValueChange = { newPos ->
                                     positionMs = newPos.toInt()
-                                    mediaPlayer?.seekTo(positionMs)
+                                    activePlayer.seekTo(positionMs.toLong())
                                 },
                                 valueRange = 0f..durationMs.toFloat().coerceAtLeast(1f),
                                 colors = SliderDefaults.colors(
@@ -1241,12 +1244,7 @@ private fun EncryptedVideoPage(
                                         else -> 1.0f
                                     }
                                     playbackSpeed = nextSpeed
-                                    try {
-                                        val mp = mediaPlayer
-                                        if (mp != null && isPrepared) {
-                                            mp.playbackParams = mp.playbackParams.setSpeed(nextSpeed)
-                                        }
-                                    } catch (_: Exception) {}
+                                    activePlayer.setPlaybackSpeed(nextSpeed)
                                 },
                                 contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
                                 modifier = Modifier.height(30.dp)
@@ -1261,8 +1259,7 @@ private fun EncryptedVideoPage(
                                 onClick = {
                                     val nextMute = !isMuted
                                     isMuted = nextMute
-                                    val vol = if (nextMute) 0f else 1f
-                                    mediaPlayer?.setVolume(vol, vol)
+                                    activePlayer.volume = if (nextMute) 0f else 1f
                                 },
                                 modifier = Modifier.size(36.dp)
                             ) {

@@ -1364,7 +1364,11 @@ private class PrivateCameraController(
         }
 
         attachedTextureView?.let { startPreviewSession(it) }
-        onVideoFile(if (file != null && file.exists() && file.length() > 0L) file else null)
+        val valid = file != null && file.exists() && file.length() > 0L
+        if (!valid && file?.exists() == true) {
+            file.delete()
+        }
+        onVideoFile(if (valid) file else null)
     }
 
     fun closeCamera() {
@@ -1373,6 +1377,10 @@ private class PrivateCameraController(
             mediaRecorder?.release()
         } catch (_: Exception) {}
         mediaRecorder = null
+        currentTempVideoFile?.let { f ->
+            if (f.exists()) f.delete()
+        }
+        currentTempVideoFile = null
         try {
             captureSession?.close()
         } catch (_: Exception) {}

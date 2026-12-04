@@ -29,6 +29,7 @@ import com.obscura.gallery.data.model.VaultSession
 import com.obscura.gallery.util.DebugLogger
 import com.obscura.gallery.util.ExifStripper
 import com.obscura.gallery.util.ImageOrientationUtil
+import com.obscura.gallery.util.MediaTagExtractor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -661,6 +662,13 @@ class VaultRepository(private val context: Context) {
 
         val now = System.currentTimeMillis()
         val wrappedBase64 = mediaWrappedKeys[mediaId]?.let { Base64.encodeToString(it, Base64.NO_WRAP) }
+        val offlineTags = MediaTagExtractor.extractOfflineTags(
+            bitmap = thumbBitmap,
+            width = width,
+            height = height,
+            isVideo = false,
+            durationMs = 0L
+        )
         val item = EncryptedMedia(
             id = mediaId,
             blobFileName = blobId,
@@ -673,6 +681,7 @@ class VaultRepository(private val context: Context) {
             albumId = albumId,
             isDecoy = isDecoy,
             durationMs = 0L,
+            tags = offlineTags,
             wrappedFileKeyBase64 = wrappedBase64
         )
 
@@ -817,6 +826,13 @@ class VaultRepository(private val context: Context) {
 
         val now = System.currentTimeMillis()
         val wrappedBase64 = mediaWrappedKeys[mediaId]?.let { Base64.encodeToString(it, Base64.NO_WRAP) }
+        val offlineTags = MediaTagExtractor.extractOfflineTags(
+            bitmap = scaledThumb,
+            width = width,
+            height = height,
+            isVideo = true,
+            durationMs = durationMs
+        )
         val item = EncryptedMedia(
             id = mediaId,
             blobFileName = blobId,
@@ -829,6 +845,7 @@ class VaultRepository(private val context: Context) {
             albumId = albumId,
             isDecoy = isDecoy,
             durationMs = durationMs,
+            tags = offlineTags,
             wrappedFileKeyBase64 = wrappedBase64
         )
 

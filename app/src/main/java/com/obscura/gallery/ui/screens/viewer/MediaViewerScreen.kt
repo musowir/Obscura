@@ -2,6 +2,8 @@ package com.obscura.gallery.ui.screens.viewer
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.BitmapRegionDecoder
+import android.graphics.Rect
 import android.graphics.SurfaceTexture
 import android.media.MediaPlayer
 import android.net.Uri
@@ -55,15 +57,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.RestoreFromTrash
-import androidx.compose.material.icons.rounded.Slideshow
-import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.MoreVert
-import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Slideshow
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -105,12 +104,16 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.foundation.layout.offset
 import com.obscura.gallery.ObscuraApp
 import com.obscura.gallery.core.crypto.EncryptedMediaDataSource
 import com.obscura.gallery.crypto.SecureMemory
@@ -130,6 +133,9 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.floor
+import kotlin.math.roundToInt
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -806,6 +812,10 @@ private fun EncryptedImagePage(
     onBack: () -> Unit
 ) {
     var fullBitmap by remember(media.id, media.blobFileName) { mutableStateOf<Bitmap?>(null) }
+    var regionDecoder by remember(media.id, media.blobFileName) { mutableStateOf<BitmapRegionDecoder?>(null) }
+    var tileBitmap by remember(media.id, media.blobFileName) { mutableStateOf<Bitmap?>(null) }
+    var tileRect by remember(media.id, media.blobFileName) { mutableStateOf<Rect?>(null) }
+    var boxSize by remember { mutableStateOf(IntSize.Zero) }
     var isLoading by remember(media.id, media.blobFileName) { mutableStateOf(true) }
     var scale by remember(media.id, media.blobFileName) { mutableFloatStateOf(1f) }
     var offset by remember(media.id, media.blobFileName) { mutableStateOf(Offset.Zero) }
@@ -821,12 +831,57 @@ private fun EncryptedImagePage(
             fullBitmap = bmp
         }
         isLoading = false
+        regionDecoder = repository.openRegionDecoder(media)
+    }
+
+    LaunchedEffect(scale, offset, boxSize, regionDecoder) {
+        val decoder = regionDecoder
+        if (decoder == null || scale <= 1.8f || boxSize.width <= 0 || boxSize.height <= 0 || media.width <= 0 || media.height <= 0) {
+            tileBitmap?.recycle()
+            tileBitmap = null
+            tileRect = null
+            return@LaunchedEffect
+        }
+        delay(60)
+        val imgW = media.width
+        val imgH = media.height
+        val fitScale = minOf(boxSize.width.toFloat() / imgW, boxSize.height.toFloat() / imgH)
+        val totalScale = fitScale * scale
+        val left = floor((-boxSize.width / 2f - offset.x) / totalScale + imgW / 2f).toInt().coerceIn(0, imgW - 1)
+        val right = ceil((boxSize.width / 2f - offset.x) / totalScale + imgW / 2f).toInt().coerceIn(left + 1, imgW)
+        val top = floor((-boxSize.height / 2f - offset.y) / totalScale + imgH / 2f).toInt().coerceIn(0, imgH - 1)
+        val bottom = ceil((boxSize.height / 2f - offset.y) / totalScale + imgH / 2f).toInt().coerceIn(top + 1, imgH)
+        val targetRect = Rect(left, top, right, bottom)
+        val sample = if (scale > 3.2f) 1 else 2
+        val decodedTile = withContext(Dispatchers.IO) {
+            try {
+                synchronized(decoder) {
+                    if (!decoder.isRecycled) {
+                        decoder.decodeRegion(targetRect, BitmapFactory.Options().apply { inSampleSize = sample })
+                    } else null
+                }
+            } catch (_: Throwable) {
+                null
+            }
+        }
+        if (decodedTile != null) {
+            val prev = tileBitmap
+            tileBitmap = decodedTile
+            tileRect = targetRect
+            if (prev != null && prev !== decodedTile) prev.recycle()
+        }
     }
 
     DisposableEffect(media.id, media.blobFileName) {
         onDispose {
             fullBitmap?.recycle()
             fullBitmap = null
+            tileBitmap?.recycle()
+            tileBitmap = null
+            try {
+                regionDecoder?.recycle()
+            } catch (_: Exception) {}
+            regionDecoder = null
         }
     }
 
@@ -835,6 +890,7 @@ private fun EncryptedImagePage(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
+                    .onSizeChanged { boxSize = it }
                     .pointerInput(media.id, media.blobFileName) {
                         detectTapGestures(
                             onTap = { onToggleHud() },
@@ -906,6 +962,31 @@ private fun EncryptedImagePage(
                             translationY = offset.y
                         )
                 )
+                val activeTile = tileBitmap
+                val activeRect = tileRect
+                if (activeTile != null && activeRect != null && scale > 1.8f && boxSize.width > 0 && boxSize.height > 0 && media.width > 0 && media.height > 0) {
+                    val imgW = media.width.toFloat()
+                    val imgH = media.height.toFloat()
+                    val fitScale = minOf(boxSize.width.toFloat() / imgW, boxSize.height.toFloat() / imgH)
+                    val totalScale = fitScale * scale
+                    val screenLeft = (boxSize.width / 2f + (activeRect.left - imgW / 2f) * totalScale + offset.x).roundToInt()
+                    val screenTop = (boxSize.height / 2f + (activeRect.top - imgH / 2f) * totalScale + offset.y).roundToInt()
+                    val screenW = with(androidx.compose.ui.platform.LocalDensity.current) {
+                        (activeRect.width() * totalScale).toDp()
+                    }
+                    val screenH = with(androidx.compose.ui.platform.LocalDensity.current) {
+                        (activeRect.height() * totalScale).toDp()
+                    }
+                    Image(
+                        bitmap = activeTile.asImageBitmap(),
+                        contentDescription = null,
+                        contentScale = ContentScale.FillBounds,
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .offset { IntOffset(screenLeft, screenTop) }
+                            .size(width = screenW, height = screenH)
+                    )
+                }
             }
         }
         isLoading -> {

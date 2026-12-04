@@ -121,4 +121,66 @@ class VaultBackupManagerTest {
             caught is GeneralSecurityException || caught?.cause is GeneralSecurityException
         )
     }
+
+    @Test
+    fun encryptedBackupRoundTripPreservesEncryptedSnapshotsAlbumsFavoritesAndTags() {
+        val sourceRoot = tempFolder.newFolder("src_full")
+        val manager = VaultContainerManager(sourceRoot)
+        val pin = "492817".toCharArray()
+        manager.initializeVaults(pin, "839201".toCharArray(), params = fastParams)
+        val unlock = manager.unlock(pin) as VaultContainerManager.UnlockResult.Success
+        val vmk = unlock.vmk.clone()
+        val primaryDir = manager.getVaultDir(isPrimary = true)
+        val subkeys = KeyHierarchy.deriveSubkeys(vmk)
+
+        val catalogPayload = """
+            [{"id":"m-full-1","blobFileName":"deadbeef01","dateAdded":1700000000000,"originalDate":1700000000000,"width":1920,"height":1080,"sizeBytes":512,"mimeType":"image/jpeg","isFavorite":true,"albumId":"album-trips","notes":"Passport scan","tags":["travel","docs"]}]
+        """.trimIndent()
+
+        val albumsPayload = """
+            [{"id":"album-trips","name":"Trips","isSystem":false,"itemCount":1}]
+        """.trimIndent()
+
+        File(primaryDir, "catalog.enc").outputStream().use { raw ->
+            StreamingContainerV2.createEncryptingStream(raw, subkeys.sqlCipherPassphrase, "obscura:catalog-snapshot:v2").use {
+                it.write(catalogPayload.toByteArray(Charsets.UTF_8))
+            }
+        }
+        File(primaryDir, "albums.enc").outputStream().use { raw ->
+            StreamingContainerV2.createEncryptingStream(raw, subkeys.sqlCipherPassphrase, "obscura:albums-snapshot:v2").use {
+                it.write(albumsPayload.toByteArray(Charsets.UTF_8))
+            }
+        }
+
+        val recoveryKey = VaultBackupManager.generateRecoveryKeyDisplay()
+        val archiveOut = ByteArrayOutputStream()
+        VaultBackupManager.exportEncryptedBackup(primaryDir, vmk, recoveryKey, archiveOut)
+
+        val restoreRoot = tempFolder.newFolder("dst_full")
+        val restoredManager = VaultContainerManager(restoreRoot)
+        val restoredDir = restoredManager.getVaultDir(isPrimary = true)
+        VaultBackupManager.restoreEncryptedBackup(
+            backupIn = ByteArrayInputStream(archiveOut.toByteArray()),
+            recoveryKeyFormatted = recoveryKey,
+            targetVaultDir = restoredDir,
+            newPasscode = "615243".toCharArray(),
+            params = fastParams
+        )
+
+        val restoredCatalog = File(restoredDir, "catalog.enc").inputStream().use { raw ->
+            StreamingContainerV2.createDecryptingStream(raw, subkeys.sqlCipherPassphrase, "obscura:catalog-snapshot:v2")
+                .bufferedReader(Charsets.UTF_8)
+                .readText()
+        }
+        val restoredAlbums = File(restoredDir, "albums.enc").inputStream().use { raw ->
+            StreamingContainerV2.createDecryptingStream(raw, subkeys.sqlCipherPassphrase, "obscura:albums-snapshot:v2")
+                .bufferedReader(Charsets.UTF_8)
+                .readText()
+        }
+
+        assertTrue(restoredCatalog.contains("Passport scan"))
+        assertTrue(restoredCatalog.contains("\"isFavorite\":true"))
+        assertTrue(restoredCatalog.contains("album-trips"))
+        assertTrue(restoredAlbums.contains("Trips"))
+    }
 }

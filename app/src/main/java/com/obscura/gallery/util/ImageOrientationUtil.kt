@@ -6,6 +6,7 @@ import android.graphics.Matrix
 import android.media.ExifInterface
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.InputStream
 
 /**
  * Decodes and normalizes EXIF orientation tags in RAM without temp files so
@@ -13,10 +14,10 @@ import java.io.ByteArrayOutputStream
  */
 object ImageOrientationUtil {
 
-    fun readExifOrientation(bytes: ByteArray): Int {
-        if (bytes.isEmpty()) return ExifInterface.ORIENTATION_NORMAL
+    fun readExifOrientation(bytes: ByteArray, length: Int = bytes.size): Int {
+        if (length <= 0 || bytes.isEmpty()) return ExifInterface.ORIENTATION_NORMAL
         return try {
-            ByteArrayInputStream(bytes).use { stream ->
+            ByteArrayInputStream(bytes, 0, length.coerceAtMost(bytes.size)).use { stream ->
                 ExifInterface(stream).getAttributeInt(
                     ExifInterface.TAG_ORIENTATION,
                     ExifInterface.ORIENTATION_NORMAL
@@ -25,6 +26,33 @@ object ImageOrientationUtil {
         } catch (_: Throwable) {
             ExifInterface.ORIENTATION_NORMAL
         }
+    }
+
+    fun readExifOrientation(inputStream: InputStream): Int = try {
+        ExifInterface(inputStream).getAttributeInt(
+            ExifInterface.TAG_ORIENTATION,
+            ExifInterface.ORIENTATION_NORMAL
+        )
+    } catch (_: Throwable) {
+        ExifInterface.ORIENTATION_NORMAL
+    }
+
+    fun swapsDimensions(orientation: Int): Boolean = when (orientation) {
+        ExifInterface.ORIENTATION_ROTATE_90,
+        ExifInterface.ORIENTATION_ROTATE_270,
+        ExifInterface.ORIENTATION_TRANSPOSE,
+        ExifInterface.ORIENTATION_TRANSVERSE -> true
+        else -> false
+    }
+
+    fun needsJpegOrientationNormalization(orientation: Int, mimeType: String): Boolean {
+        if (orientation == ExifInterface.ORIENTATION_NORMAL ||
+            orientation == ExifInterface.ORIENTATION_UNDEFINED
+        ) {
+            return false
+        }
+        return mimeType.contains("jpeg", ignoreCase = true) ||
+            mimeType.contains("jpg", ignoreCase = true)
     }
 
     fun applyExifOrientation(bitmap: Bitmap, orientation: Int): Bitmap {
@@ -76,14 +104,7 @@ object ImageOrientationUtil {
      */
     fun normalizeJpegOrientationIfNeeded(bytes: ByteArray, mimeType: String): ByteArray {
         val orientation = readExifOrientation(bytes)
-        if (orientation == ExifInterface.ORIENTATION_NORMAL ||
-            orientation == ExifInterface.ORIENTATION_UNDEFINED
-        ) {
-            return bytes
-        }
-        if (!mimeType.contains("jpeg", ignoreCase = true) &&
-            !mimeType.contains("jpg", ignoreCase = true)
-        ) {
+        if (!needsJpegOrientationNormalization(orientation, mimeType)) {
             return bytes
         }
         val rotated = decodeOrientedBitmap(bytes, sampleSize = 1) ?: return bytes

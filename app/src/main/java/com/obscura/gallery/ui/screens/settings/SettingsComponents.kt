@@ -37,6 +37,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.obscura.gallery.R
@@ -68,12 +69,34 @@ fun SecurityStatusCard(
     diagnostic: KeystoreDiagnostic.DiagnosticResult?,
     itemCount: Int
 ) {
+    val context = LocalContext.current
+    val hasInternetPermission = remember(context) {
+        try {
+            val info = context.packageManager.getPackageInfo(
+                context.packageName,
+                android.content.pm.PackageManager.GET_PERMISSIONS
+            )
+            info.requestedPermissions?.contains(android.Manifest.permission.INTERNET) == true
+        } catch (_: Exception) {
+            false
+        }
+    }
+    val hasDeviceLock = remember(context) {
+        try {
+            val km = context.getSystemService(android.app.KeyguardManager::class.java)
+            km?.isDeviceSecure == true
+        } catch (_: Exception) {
+            false
+        }
+    }
     val securityLevelSummary = when (diagnostic?.resolvedSecurityLevel) {
         KeystoreDiagnostic.SecurityLevel.STRONGBOX -> "StrongBox HSM"
         KeystoreDiagnostic.SecurityLevel.TRUSTED_ENVIRONMENT -> "Hardware TEE"
         KeystoreDiagnostic.SecurityLevel.SOFTWARE -> "Software keystore"
         else -> "Checking keystore..."
     }
+    val networkStatus = if (hasInternetPermission) "INTERNET declared" else "No INTERNET permission"
+    val lockStatus = if (hasDeviceLock) "OS lock active" else "No OS lock"
     Surface(
         shape = AlbumTileShape,
         color = MaterialTheme.colorScheme.surfaceContainer,
@@ -98,7 +121,7 @@ fun SecurityStatusCard(
                 )
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
-                    text = "$securityLevelSummary · $itemCount encrypted item${if (itemCount == 1) "" else "s"} · Offline only",
+                    text = "$securityLevelSummary · $lockStatus · $itemCount encrypted item${if (itemCount == 1) "" else "s"} · $networkStatus",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

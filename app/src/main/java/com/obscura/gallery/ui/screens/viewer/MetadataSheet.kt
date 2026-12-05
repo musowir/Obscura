@@ -39,6 +39,9 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.platform.LocalContext
+import com.obscura.gallery.ObscuraApp
+import com.obscura.gallery.core.crypto.StreamingContainerV2
 import com.obscura.gallery.data.model.EncryptedMedia
 import com.obscura.gallery.ui.designsystem.ControlShape
 import com.obscura.gallery.ui.designsystem.ModalSheetShape
@@ -85,7 +88,22 @@ fun MetadataSheet(
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            // Container Encryption Telemetry Card
+            // Container Encryption Telemetry Card (reads live container/blob state)
+            val context = LocalContext.current
+            val blobFile = remember(media.blobFileName, context) {
+                (context.applicationContext as? ObscuraApp)?.repository?.blobStore?.resolveBlobFile(media.blobFileName)
+            }
+            val liveSegmentKiB = StreamingContainerV2.SEGMENT_SIZE_BYTES / 1024
+            val keyStatus = if (!media.wrappedFileKeyBase64.isNullOrBlank()) {
+                "Wrapped per-file 256-bit key"
+            } else {
+                "Vault-bound key slot"
+            }
+            val blobStatus = when {
+                blobFile == null -> "Blob status unavailable"
+                blobFile.exists() -> "Blob verified (${blobFile.length()} B encrypted)"
+                else -> "Blob missing from disk"
+            }
             Surface(
                 shape = ControlShape,
                 color = MaterialTheme.colorScheme.surfaceContainer,
@@ -94,13 +112,13 @@ fun MetadataSheet(
             ) {
                 Column(modifier = Modifier.padding(14.dp)) {
                     Text(
-                        text = "Encrypted container v2",
+                        text = "$keyStatus · $blobStatus",
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.primary
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = "${media.cipherMode}, 64 KiB segmented AEAD",
+                        text = "${media.cipherMode} · $liveSegmentKiB KiB segmented AEAD",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurface
                     )

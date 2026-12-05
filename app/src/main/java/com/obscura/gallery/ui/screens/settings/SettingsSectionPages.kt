@@ -103,6 +103,7 @@ fun SettingsSectionScreen(
 
     val isDecoy by viewModel.isDecoy.collectAsState()
     val isBiometrics by viewModel.isBiometrics.collectAsState()
+    val hasConfiguredDecoy by viewModel.hasConfiguredDecoy.collectAsState()
     val isPanicShake by viewModel.panicShakeFlow.collectAsState()
     val autoLockSecs by viewModel.autoLockSeconds.collectAsState()
     val isBreakInEnabled by viewModel.isBreakInEnabled.collectAsState()
@@ -181,15 +182,17 @@ fun SettingsSectionScreen(
                             SettingsToggleRow(
                                 icon = Icons.Rounded.Fingerprint,
                                 title = "Biometric unlock",
-                                description = if (isDecoy) {
-                                    "Biometric settings are locked while this secondary workspace is active."
-                                } else {
-                                    "Always opens your primary vault. Disable if coercion deniability matters."
+                                description = when {
+                                    isDecoy -> "Biometric settings are locked while this secondary workspace is active."
+                                    hasConfiguredDecoy -> "Disabled while a decoy passcode is active (D2). Remove decoy passcode first."
+                                    else -> "Unlocks your primary vault. Setting a decoy passcode disables biometrics."
                                 },
-                                checked = if (isDecoy) false else isBiometrics,
+                                checked = if (isDecoy || hasConfiguredDecoy) false else isBiometrics,
                                 onCheckedChange = { enabled ->
                                     if (isDecoy) {
                                         viewModel.emitStatusMessage("Biometric unlock cannot be modified here")
+                                    } else if (enabled && !viewModel.canEnrollBiometrics()) {
+                                        viewModel.emitStatusMessage("Remove your decoy passcode before enabling biometric unlock")
                                     } else if (enabled) {
                                         showBiometricCoercionWarning = true
                                     } else {
@@ -219,7 +222,11 @@ fun SettingsSectionScreen(
                                 SettingsActionRow(
                                     icon = Icons.Rounded.Pin,
                                     title = stringResource(R.string.settings_decoy_passcode_title),
-                                    description = "Configure a separate passcode that opens an isolated secondary vault.",
+                                    description = if (hasConfiguredDecoy) {
+                                        "Active — update or remove your secondary vault passcode."
+                                    } else {
+                                        "Configure a separate passcode that opens an isolated secondary vault."
+                                    },
                                     onClick = { showDecoyDialog = true }
                                 )
                                 GroupDivider()
@@ -587,6 +594,8 @@ fun SettingsSectionScreen(
 
         if (showDecoyDialog) {
             ConfigureDecoyDialog(
+                biometricsEnabled = isBiometrics,
+                hasConfiguredDecoy = hasConfiguredDecoy,
                 onDismiss = { showDecoyDialog = false },
                 onConfirm = { decoyPin ->
                     fun submitDecoyConfig() {
@@ -608,6 +617,26 @@ fun SettingsSectionScreen(
                         }
                     }
                     submitDecoyConfig()
+                },
+                onRemove = {
+                    fun submitRemoveDecoy() {
+                        viewModel.removeDecoyPasscode(
+                            onCredentialRequired = {
+                                val act = context as? FragmentActivity
+                                if (act != null) {
+                                    BiometricAuthHelper.launchDeviceCredentialPrompt(
+                                        activity = act,
+                                        onAuthorized = { submitRemoveDecoy() }
+                                    )
+                                } else {
+                                    viewModel.emitStatusMessage("Confirm device screen lock and retry")
+                                }
+                            }
+                        ) { ok ->
+                            if (ok) showDecoyDialog = false
+                        }
+                    }
+                    submitRemoveDecoy()
                 }
             )
         }

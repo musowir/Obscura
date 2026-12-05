@@ -748,13 +748,7 @@ class MainActivity : FragmentActivity() {
                                                             )
                                                         },
                                                         onBiometricDisable = {
-                                                            preferences.isBiometricsEnabled = false
-                                                            preferences.isBiometricHardwareBound = false
-                                                            preferences.wrappedBiometricKey = null
-                                                            preferences.biometricIv = null
-                                                            try {
-                                                                keystoreManager.deleteKey()
-                                                            } catch (_: Exception) {}
+                                                            app.disableAndWipeBiometrics()
                                                         }
                                                     )
                                                 }
@@ -784,13 +778,7 @@ class MainActivity : FragmentActivity() {
                                                     )
                                                 },
                                                 onBiometricDisable = {
-                                                    preferences.isBiometricsEnabled = false
-                                                    preferences.isBiometricHardwareBound = false
-                                                    preferences.wrappedBiometricKey = null
-                                                    preferences.biometricIv = null
-                                                    try {
-                                                        keystoreManager.deleteKey()
-                                                    } catch (_: Exception) {}
+                                                    app.disableAndWipeBiometrics()
                                                 }
                                             )
                                         }

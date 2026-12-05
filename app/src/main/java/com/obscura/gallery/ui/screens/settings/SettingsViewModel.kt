@@ -46,6 +46,9 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     private val _isBiometrics = MutableStateFlow(preferences.isBiometricsEnabled)
     val isBiometrics: StateFlow<Boolean> = _isBiometrics.asStateFlow()
 
+    private val _hasConfiguredDecoy = MutableStateFlow(readConfiguredDecoyState())
+    val hasConfiguredDecoy: StateFlow<Boolean> = _hasConfiguredDecoy.asStateFlow()
+
     private val _autoLockSeconds = MutableStateFlow(preferences.autoLockTimeoutSeconds)
     val autoLockSeconds: StateFlow<Int> = _autoLockSeconds.asStateFlow()
 
@@ -99,8 +102,28 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         preferences.isAntiScreenshotEnabled = enabled
     }
 
+    private fun readConfiguredDecoyState(): Boolean {
+        if (VaultSession.isDecoyMode.value) return false
+        return VaultSession.keyMaterial?.withVmk { vmk ->
+            app.containerManager.isUserDecoyConfigured(vmk)
+        } ?: false
+    }
+
     fun setBiometricsEnabled(enabled: Boolean) {
+        if (enabled && (VaultSession.isDecoyMode.value || readConfiguredDecoyState())) {
+            app.disableAndWipeBiometrics()
+            _isBiometrics.value = false
+            _hasConfiguredDecoy.value = readConfiguredDecoyState()
+            _statusMessage.value = "Biometric unlock cannot be enabled while a decoy passcode is set"
+            return
+        }
         _isBiometrics.value = enabled
+    }
+
+    fun canEnrollBiometrics(): Boolean {
+        val decoyActive = VaultSession.isDecoyMode.value || readConfiguredDecoyState()
+        _hasConfiguredDecoy.value = decoyActive
+        return !decoyActive
     }
 
     fun setPanicShake(enabled: Boolean) {
@@ -213,13 +236,27 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                 }
                 withContext(Dispatchers.IO) {
                     val params = app.resolveArgon2Params()
-                    app.containerManager.configureDecoyPasscode(
-                        newDecoyPasscode = decoyChars,
-                        keystoreSecret = secret,
-                        params = params
-                    )
+                    val primaryVmk = VaultSession.keyMaterial?.withVmk { it.clone() }
+                    try {
+                        app.containerManager.configureDecoyPasscode(
+                            newDecoyPasscode = decoyChars,
+                            keystoreSecret = secret,
+                            params = params,
+                            primaryVmk = primaryVmk
+                        )
+                    } finally {
+                        primaryVmk?.let { SecureMemory.wipe(it) }
+                    }
                 }
-                _statusMessage.value = "Decoy passcode updated"
+                val bioWasEnabled = preferences.isBiometricsEnabled || preferences.wrappedBiometricKey != null
+                app.disableAndWipeBiometrics()
+                _isBiometrics.value = false
+                _hasConfiguredDecoy.value = true
+                _statusMessage.value = if (bioWasEnabled) {
+                    "Decoy passcode set. Biometric unlock was disabled and cleared."
+                } else {
+                    "Decoy passcode updated"
+                }
                 onComplete(true)
             } catch (_: KeystoreManager.DeviceCredentialRequiredException) {
                 if (onCredentialRequired != null) {
@@ -233,6 +270,53 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                 onComplete(false)
             } finally {
                 SecureMemory.wipe(decoyChars)
+                deviceSecret?.let { SecureMemory.wipe(it) }
+            }
+        }
+    }
+
+    fun removeDecoyPasscode(
+        onCredentialRequired: (() -> Unit)? = null,
+        onComplete: (Boolean) -> Unit
+    ) {
+        if (VaultSession.isDecoyMode.value) {
+            onComplete(false)
+            return
+        }
+        viewModelScope.launch {
+            var deviceSecret: ByteArray? = null
+            val primaryVmk = VaultSession.keyMaterial?.withVmk { it.clone() }
+            if (primaryVmk == null) {
+                _statusMessage.value = "Vault key unavailable"
+                onComplete(false)
+                return@launch
+            }
+            try {
+                val secret = withContext(Dispatchers.IO) { app.resolveDeviceSecret() }
+                deviceSecret = secret
+                withContext(Dispatchers.IO) {
+                    val params = app.resolveArgon2Params()
+                    app.containerManager.removeDecoyPasscode(
+                        primaryVmk = primaryVmk,
+                        keystoreSecret = secret,
+                        params = params
+                    )
+                }
+                _hasConfiguredDecoy.value = false
+                _statusMessage.value = "Decoy passcode removed. Biometric unlock can now be re-enabled."
+                onComplete(true)
+            } catch (_: KeystoreManager.DeviceCredentialRequiredException) {
+                if (onCredentialRequired != null) {
+                    onCredentialRequired()
+                } else {
+                    _statusMessage.value = "Confirm device screen lock and retry"
+                    onComplete(false)
+                }
+            } catch (e: KeystoreManager.VaultKeyLostException) {
+                _statusMessage.value = e.message ?: "Hardware key invalidated"
+                onComplete(false)
+            } finally {
+                SecureMemory.wipe(primaryVmk)
                 deviceSecret?.let { SecureMemory.wipe(it) }
             }
         }

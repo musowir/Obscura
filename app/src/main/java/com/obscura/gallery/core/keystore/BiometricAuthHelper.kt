@@ -7,6 +7,7 @@ import androidx.biometric.BiometricPrompt
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
 import com.obscura.gallery.ObscuraApp
+import com.obscura.gallery.core.crypto.VaultContainerManager
 import com.obscura.gallery.core.session.ExemptionType
 import com.obscura.gallery.core.session.VaultSessionManager
 import com.obscura.gallery.crypto.SecureMemory
@@ -36,6 +37,14 @@ object BiometricAuthHelper {
             onFinished(false)
             return
         }
+        val decoyActive = VaultSession.keyMaterial?.withVmk { primaryVmk ->
+            app.containerManager.isUserDecoyConfigured(primaryVmk)
+        } ?: false
+        if (decoyActive) {
+            onFinished(false)
+            return
+        }
+        val targetIdentity = VaultContainerManager.VAULT_PRIMARY_DIR
         val vmkCopy = vmkBytes.clone()
         val bioManager = BiometricManager.from(activity)
         if (bioManager.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG) != BiometricManager.BIOMETRIC_SUCCESS) {
@@ -68,9 +77,14 @@ object BiometricAuthHelper {
                         return
                     }
                     try {
-                        val wrapped = keystoreManager.wrapPrimaryBiometricSecret(cipher, vmkCopy)
+                        val wrapped = keystoreManager.wrapPrimaryBiometricSecret(
+                            authenticatedCipher = cipher,
+                            primaryVmk = vmkCopy,
+                            vaultIdentity = targetIdentity
+                        )
                         preferences.wrappedBiometricKey = Base64.encodeToString(wrapped.ciphertext, Base64.NO_WRAP)
                         preferences.biometricIv = Base64.encodeToString(wrapped.iv, Base64.NO_WRAP)
+                        preferences.biometricVaultIdentity = targetIdentity
                         preferences.isBiometricsEnabled = true
                         preferences.isBiometricHardwareBound = true
                         onFinished(true)
@@ -111,8 +125,15 @@ object BiometricAuthHelper {
         val keystoreManager = app.keystoreManager
         val wrappedKey = preferences.wrappedBiometricKey
         val bioIv = preferences.biometricIv
+        val boundVaultIdentity = preferences.biometricVaultIdentity
+        val expectedVaultIdentity = VaultContainerManager.VAULT_PRIMARY_DIR
 
-        if (wrappedKey == null || bioIv == null || !preferences.isBiometricHardwareBound || app.attemptLimiter.isLockedOut()) {
+        if (wrappedKey == null ||
+            bioIv == null ||
+            boundVaultIdentity != expectedVaultIdentity ||
+            !preferences.isBiometricHardwareBound ||
+            app.attemptLimiter.isLockedOut()
+        ) {
             onCancelled()
             return
         }
@@ -144,8 +165,15 @@ object BiometricAuthHelper {
                         return
                     }
                     try {
+                        if (preferences.biometricVaultIdentity != expectedVaultIdentity) {
+                            throw SecurityException("Biometric vault directory identity mismatch")
+                        }
                         val cipherBytes = Base64.decode(wrappedKey, Base64.NO_WRAP)
-                        val rawVmk = keystoreManager.unwrapPrimaryBiometricSecret(cipher, cipherBytes)
+                        val rawVmk = keystoreManager.unwrapPrimaryBiometricSecret(
+                            authenticatedCipher = cipher,
+                            ciphertext = cipherBytes,
+                            expectedVaultIdentity = expectedVaultIdentity
+                        )
                         onAuthenticated(rawVmk)
                     } catch (e: Exception) {
                         DebugLogger.e("BiometricAuth", "Failed unwrapping VMK with biometric cipher", e)

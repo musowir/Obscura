@@ -38,6 +38,7 @@ class KeystoreManager(
         const val AES_GCM_TRANSFORMATION = "AES/GCM/NoPadding"
         private const val DEVICE_SECRET_BYTES = 32
         private const val BIOMETRIC_ROLE_PRIMARY: Byte = 0x01
+        const val DEFAULT_PRIMARY_VAULT_IDENTITY = "vault_0"
 
         /**
          * Returns the platform authentication policy for the credential-bound device secret key (D1 Option 1).
@@ -365,16 +366,23 @@ class KeystoreManager(
 
     /**
      * Wraps the Primary vault VMK together with an explicit primary-vault role tag byte
-     * inside Keystore-protected AES-GCM ciphertext so biometric unlock can never mis-open decoy.
+     * and the target vault directory identity inside Keystore-protected AES-GCM ciphertext
+     * so biometric unlock can never mis-open decoy or load a VMK into the wrong vault directory (A2 / D2).
      */
     fun wrapPrimaryBiometricSecret(
         authenticatedCipher: Cipher,
-        primaryVmk: ByteArray
+        primaryVmk: ByteArray,
+        vaultIdentity: String = DEFAULT_PRIMARY_VAULT_IDENTITY
     ): WrappedKeystoreSecret {
         require(primaryVmk.size == 32) { "VMK must be 32 bytes" }
-        val payload = ByteArray(33)
+        require(vaultIdentity == DEFAULT_PRIMARY_VAULT_IDENTITY) {
+            "Biometrics can only be bound to the primary vault directory"
+        }
+        val idBytes = vaultIdentity.toByteArray(Charsets.UTF_8)
+        val payload = ByteArray(33 + idBytes.size)
         System.arraycopy(primaryVmk, 0, payload, 0, 32)
         payload[32] = BIOMETRIC_ROLE_PRIMARY
+        System.arraycopy(idBytes, 0, payload, 33, idBytes.size)
         return try {
             wrapSecret(authenticatedCipher, payload)
         } finally {
@@ -383,16 +391,18 @@ class KeystoreManager(
     }
 
     /**
-     * Unwraps and verifies the primary-vault role tag from biometric ciphertext.
+     * Unwraps and verifies both the primary-vault role tag and target vault identity
+     * from biometric ciphertext.
      */
     fun unwrapPrimaryBiometricSecret(
         authenticatedCipher: Cipher,
-        ciphertext: ByteArray
+        ciphertext: ByteArray,
+        expectedVaultIdentity: String = DEFAULT_PRIMARY_VAULT_IDENTITY
     ): ByteArray {
         val payload = unwrapSecret(authenticatedCipher, ciphertext)
         return try {
-            if (!isValidPrimaryBiometricPayload(payload)) {
-                throw SecurityException("Biometric payload role mismatch or invalid VMK length")
+            if (!isValidPrimaryBiometricPayload(payload, expectedVaultIdentity)) {
+                throw SecurityException("Biometric payload vault identity/role mismatch or invalid VMK length")
             }
             payload.copyOfRange(0, 32)
         } finally {
@@ -400,8 +410,19 @@ class KeystoreManager(
         }
     }
 
-    internal fun isValidPrimaryBiometricPayload(payload: ByteArray): Boolean {
-        return payload.size == 33 && payload[32] == BIOMETRIC_ROLE_PRIMARY
+    internal fun isValidPrimaryBiometricPayload(
+        payload: ByteArray,
+        expectedVaultIdentity: String = DEFAULT_PRIMARY_VAULT_IDENTITY
+    ): Boolean {
+        val expectedIdBytes = expectedVaultIdentity.toByteArray(Charsets.UTF_8)
+        if (expectedIdBytes.isEmpty() || payload.size != 33 + expectedIdBytes.size) {
+            return false
+        }
+        if (payload[32] != BIOMETRIC_ROLE_PRIMARY) {
+            return false
+        }
+        val actualIdBytes = payload.copyOfRange(33, payload.size)
+        return actualIdBytes.contentEquals(expectedIdBytes)
     }
 
     /**

@@ -423,8 +423,11 @@ fun ChangePasscodeDialog(
 
 @Composable
 fun ConfigureDecoyDialog(
+    biometricsEnabled: Boolean = false,
+    hasConfiguredDecoy: Boolean = false,
     onDismiss: () -> Unit,
-    onConfirm: (decoyPin: String) -> Unit
+    onConfirm: (decoyPin: String) -> Unit,
+    onRemove: (() -> Unit)? = null
 ) {
     var pin by remember { mutableStateOf("") }
     var confirmPin by remember { mutableStateOf("") }
@@ -441,6 +444,13 @@ fun ConfigureDecoyDialog(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                if (biometricsEnabled) {
+                    Text(
+                        "Warning: Setting a decoy passcode will disable and wipe biometric unlock so biometrics cannot bypass decoy protection.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
                 OutlinedTextField(
                     value = pin,
                     onValueChange = { if (it.length <= 16) pin = it },
@@ -457,6 +467,17 @@ fun ConfigureDecoyDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
+                if (hasConfiguredDecoy && onRemove != null) {
+                    TextButton(
+                        onClick = onRemove,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            "Remove decoy passcode",
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+                }
                 if (error != null) {
                     Text(error!!, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                 }

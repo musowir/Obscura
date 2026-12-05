@@ -3,8 +3,12 @@ package com.obscura.gallery.core.crypto
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.security.SecureRandom
 import java.util.Arrays
 import javax.crypto.AEADBadTagException
+import javax.crypto.Cipher
+import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.SecretKeySpec
 
 /**
  * Manages physical vault containers on disk, ensuring strict decoupling and plausible
@@ -23,6 +27,9 @@ class VaultContainerManager(private val baseVaultsDir: File) {
         const val HEADER_BACKUP_FILE_NAME = "header.bak"
         const val BLOBS_DIR_NAME = "blobs"
         const val DB_DIR_NAME = "db"
+        const val VAULT_META_FILE_NAME = "meta.enc"
+        private const val META_FLAG_CONFIGURED: Byte = 0x01
+        private const val META_FLAG_UNCONFIGURED: Byte = 0x00
     }
 
     sealed class UnlockResult {
@@ -83,6 +90,7 @@ class VaultContainerManager(private val baseVaultsDir: File) {
         )
         try {
             writeHeader(primaryDir, primaryHeader)
+            writeSealedMeta(primaryDir, primaryVmk, configured = false)
         } finally {
             Arrays.fill(primaryVmk, 0.toByte())
         }
@@ -95,6 +103,7 @@ class VaultContainerManager(private val baseVaultsDir: File) {
         )
         try {
             writeHeader(decoyDir, decoyHeader)
+            writeSealedMeta(decoyDir, decoyVmk, configured = false)
         } finally {
             Arrays.fill(decoyVmk, 0.toByte())
         }
@@ -317,25 +326,124 @@ class VaultContainerManager(private val baseVaultsDir: File) {
         newDecoyPasscode: CharArray,
         oldDecoyPasscode: CharArray? = null,
         keystoreSecret: ByteArray? = null,
-        params: Argon2KeyDerivation.Argon2Params = Argon2KeyDerivation.DEFAULT_PARAMS
+        params: Argon2KeyDerivation.Argon2Params = Argon2KeyDerivation.DEFAULT_PARAMS,
+        primaryVmk: ByteArray? = null
     ) {
         val decoyDir = getVaultDir(isPrimary = false)
         val existingHeader = readHeader(decoyDir)
+        var rekeyed = false
         if (existingHeader != null && oldDecoyPasscode != null) {
             if (changePasscode(false, oldDecoyPasscode, newDecoyPasscode, keystoreSecret, params)) {
-                return
+                rekeyed = true
             }
         }
-        // Create fresh decoy header (or replace unreachable decoy container)
-        val (newHeader, newVmk) = VaultKeyHeader.createNewVault(
-            passcode = newDecoyPasscode,
-            keystoreSecret = keystoreSecret,
-            params = params
-        )
-        try {
-            writeHeader(decoyDir, newHeader)
-        } finally {
-            Arrays.fill(newVmk, 0.toByte())
+        if (!rekeyed) {
+            // Create fresh decoy header (or replace unreachable decoy container)
+            val (newHeader, newVmk) = VaultKeyHeader.createNewVault(
+                passcode = newDecoyPasscode,
+                keystoreSecret = keystoreSecret,
+                params = params
+            )
+            try {
+                writeHeader(decoyDir, newHeader)
+                writeSealedMeta(decoyDir, newVmk, configured = false)
+            } finally {
+                Arrays.fill(newVmk, 0.toByte())
+            }
         }
+        if (primaryVmk != null) {
+            writeDecoyConfiguredFlag(primaryVmk, configured = true)
+        }
+    }
+
+    /**
+     * Replaces any user-configured decoy slot with a fresh unguessable random passcode
+     * while preserving identical on-disk directory layout, and clears the primary-sealed decoy flag (A2 / D2).
+     */
+    fun removeDecoyPasscode(
+        primaryVmk: ByteArray,
+        keystoreSecret: ByteArray? = null,
+        params: Argon2KeyDerivation.Argon2Params = Argon2KeyDerivation.DEFAULT_PARAMS
+    ) {
+        val decoyDir = getVaultDir(isPrimary = false)
+        val randomBytes = ByteArray(16).also { SecureRandom().nextBytes(it) }
+        val placeholderPasscode = randomBytes.joinToString("") { "%02x".format(it) }.toCharArray()
+        try {
+            val (newHeader, newVmk) = VaultKeyHeader.createNewVault(
+                passcode = placeholderPasscode,
+                keystoreSecret = keystoreSecret,
+                params = params
+            )
+            try {
+                writeHeader(decoyDir, newHeader)
+                writeSealedMeta(decoyDir, newVmk, configured = false)
+            } finally {
+                Arrays.fill(newVmk, 0.toByte())
+            }
+            writeDecoyConfiguredFlag(primaryVmk, configured = false)
+        } finally {
+            Arrays.fill(placeholderPasscode, '\u0000')
+            Arrays.fill(randomBytes, 0.toByte())
+        }
+    }
+
+    fun writeDecoyConfiguredFlag(primaryVmk: ByteArray, configured: Boolean) {
+        val primaryDir = getVaultDir(isPrimary = true)
+        writeSealedMeta(primaryDir, primaryVmk, configured)
+    }
+
+    fun isUserDecoyConfigured(primaryVmk: ByteArray): Boolean {
+        val primaryDir = File(baseVaultsDir, VAULT_PRIMARY_DIR)
+        val metaFile = File(primaryDir, VAULT_META_FILE_NAME)
+        if (!metaFile.exists()) return false
+        return try {
+            val bytes = metaFile.readBytes()
+            if (bytes.size < 12 + 16 + 16) return false
+            val iv = bytes.copyOfRange(0, 12)
+            val ct = bytes.copyOfRange(12, bytes.size)
+            val key = deriveMetaKey(primaryVmk)
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(128, iv))
+            val plain = cipher.doFinal(ct)
+            try {
+                plain.isNotEmpty() && plain[0] == META_FLAG_CONFIGURED
+            } finally {
+                Arrays.fill(plain, 0.toByte())
+                Arrays.fill(key, 0.toByte())
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun writeSealedMeta(vaultDir: File, vmk: ByteArray, configured: Boolean) {
+        vaultDir.mkdirs()
+        val key = deriveMetaKey(vmk)
+        val plain = ByteArray(16).also {
+            SecureRandom().nextBytes(it)
+            it[0] = if (configured) META_FLAG_CONFIGURED else META_FLAG_UNCONFIGURED
+        }
+        try {
+            val iv = ByteArray(12).also { SecureRandom().nextBytes(it) }
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(128, iv))
+            val ct = cipher.doFinal(plain)
+            val out = ByteArray(iv.size + ct.size)
+            System.arraycopy(iv, 0, out, 0, iv.size)
+            System.arraycopy(ct, 0, out, iv.size, ct.size)
+            writeAtomicVerifiedFile(File(vaultDir, VAULT_META_FILE_NAME), out)
+        } finally {
+            Arrays.fill(plain, 0.toByte())
+            Arrays.fill(key, 0.toByte())
+        }
+    }
+
+    private fun deriveMetaKey(vmk: ByteArray): ByteArray {
+        return Hkdf.extractAndExpand(
+            salt = "obscura-vault-meta-v1".toByteArray(Charsets.UTF_8),
+            ikm = vmk,
+            info = "meta".toByteArray(Charsets.UTF_8),
+            length = 32
+        )
     }
 }

@@ -72,17 +72,25 @@ class KeystoreManagerTest {
     @Test
     fun testPrimaryBiometricPayloadRoleVerification() {
         val manager = KeystoreManager()
-        val validPayload = ByteArray(33).apply {
+        val idBytes = KeystoreManager.DEFAULT_PRIMARY_VAULT_IDENTITY.toByteArray(Charsets.UTF_8)
+        val validPayload = ByteArray(33 + idBytes.size).apply {
             this[32] = 0x01
+            System.arraycopy(idBytes, 0, this, 33, idBytes.size)
         }
-        val legacyUnbound = ByteArray(32)
-        val tamperedRole = ByteArray(33).apply {
+        val wrongVaultIdBytes = "vault_1".toByteArray(Charsets.UTF_8)
+        val wrongVaultPayload = ByteArray(33 + wrongVaultIdBytes.size).apply {
+            this[32] = 0x01
+            System.arraycopy(wrongVaultIdBytes, 0, this, 33, wrongVaultIdBytes.size)
+        }
+        val legacyUnbound = ByteArray(33).apply { this[32] = 0x01 }
+        val tamperedRole = validPayload.copyOf().apply {
             this[32] = 0x02
         }
 
-        assertTrue(manager.isValidPrimaryBiometricPayload(validPayload))
-        assertFalse(manager.isValidPrimaryBiometricPayload(legacyUnbound))
-        assertFalse(manager.isValidPrimaryBiometricPayload(tamperedRole))
+        assertTrue(manager.isValidPrimaryBiometricPayload(validPayload, KeystoreManager.DEFAULT_PRIMARY_VAULT_IDENTITY))
+        assertFalse(manager.isValidPrimaryBiometricPayload(wrongVaultPayload, KeystoreManager.DEFAULT_PRIMARY_VAULT_IDENTITY))
+        assertFalse(manager.isValidPrimaryBiometricPayload(legacyUnbound, KeystoreManager.DEFAULT_PRIMARY_VAULT_IDENTITY))
+        assertFalse(manager.isValidPrimaryBiometricPayload(tamperedRole, KeystoreManager.DEFAULT_PRIMARY_VAULT_IDENTITY))
     }
 
     @Test

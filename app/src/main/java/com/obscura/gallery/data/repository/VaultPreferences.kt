@@ -35,6 +35,7 @@ class VaultPreferences(context: Context) {
         private const val KEY_EXIF_STRIP_EXPORT = "is_exif_strip_export"
         private const val KEY_WRAPPED_BIO_KEY = "wrapped_bio_key"
         private const val KEY_BIO_IV = "bio_iv"
+        private const val KEY_BIO_VAULT_ID = "bio_vault_id"
         private const val KEY_THEME_MODE = "ui_theme_mode"
         private const val KEY_DYNAMIC_COLOR = "ui_dynamic_color"
         private const val KEY_BREAK_IN_ENABLED = "is_break_in_enabled"
@@ -76,6 +77,20 @@ class VaultPreferences(context: Context) {
     var isBiometricHardwareBound: Boolean
         get() = prefs.getBoolean(KEY_BIO_HARDWARE_V2, false)
         set(value) = prefs.edit().putBoolean(KEY_BIO_HARDWARE_V2, value).apply()
+
+    var biometricVaultIdentity: String?
+        get() = prefs.getString(KEY_BIO_VAULT_ID, null)
+        set(value) = prefs.edit().putString(KEY_BIO_VAULT_ID, value).apply()
+
+    fun clearBiometricMaterial() {
+        prefs.edit()
+            .putBoolean(KEY_BIOMETRICS, false)
+            .putBoolean(KEY_BIO_HARDWARE_V2, false)
+            .remove(KEY_WRAPPED_BIO_KEY)
+            .remove(KEY_BIO_IV)
+            .remove(KEY_BIO_VAULT_ID)
+            .apply()
+    }
 
     var isAntiScreenshotEnabled: Boolean
         get() = prefs.getBoolean(KEY_ANTI_SCREENSHOT, true)

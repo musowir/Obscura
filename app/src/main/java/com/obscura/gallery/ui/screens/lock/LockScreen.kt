@@ -132,7 +132,8 @@ fun LockScreen(
     val hasBiometrics = isVaultInitialized &&
         preferences.isBiometricsEnabled &&
         preferences.isBiometricHardwareBound &&
-        preferences.wrappedBiometricKey != null
+        preferences.wrappedBiometricKey != null &&
+        preferences.biometricVaultIdentity == VaultContainerManager.VAULT_PRIMARY_DIR
 
     // Show keypad only if biometric is cancelled, biometrics is not available, or in setup mode
     var showKeypad by remember { mutableStateOf(!hasBiometrics) }

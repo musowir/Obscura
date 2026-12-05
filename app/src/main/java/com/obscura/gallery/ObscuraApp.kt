@@ -41,6 +41,13 @@ class ObscuraApp : Application(), Application.ActivityLifecycleCallbacks {
         AttemptLimiter(File(noBackupFilesDir, "limiter.state"), hmacKey)
     }
 
+    fun disableAndWipeBiometrics() {
+        preferences.clearBiometricMaterial()
+        try {
+            keystoreManager.deleteKey(KeystoreManager.DEFAULT_BIOMETRIC_KEY_ALIAS)
+        } catch (_: Exception) {}
+    }
+
     fun isDeviceLockScreenSecure(): Boolean {
         val km = getSystemService(KeyguardManager::class.java)
         return km?.isDeviceSecure == true

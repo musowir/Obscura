@@ -32,6 +32,9 @@ data class EncryptedMedia(
         const val DEFAULT_ALBUM_ID = "album_all"
         const val FAVORITES_ALBUM_ID = "album_favorites"
         const val TRASH_ALBUM_ID = "album_trash"
+        const val MAX_SNAPSHOT_JSON_CHARS = 16_000_000
+        const val MAX_CATALOG_ENTRIES = 100_000
+        const val MAX_JSON_DEPTH = 16
 
         fun parseTags(raw: String): List<String> {
             return raw.split(",").map { it.trim() }.filter { it.isNotEmpty() }.distinct()
@@ -41,18 +44,73 @@ data class EncryptedMedia(
             return tags.map { it.trim() }.filter { it.isNotEmpty() }.distinct().joinToString(",")
         }
 
+        /**
+         * Validates raw catalog snapshot JSON length and structural nesting before [JSONArray] parsing (A8).
+         */
+        fun validateSnapshotJsonStructure(rawJson: String) {
+            require(rawJson.length <= MAX_SNAPSHOT_JSON_CHARS) { "Catalog snapshot exceeds maximum size" }
+            val trimmed = rawJson.trimStart()
+            require(trimmed.startsWith("[")) { "Catalog snapshot must start with '['" }
+            var depth = 0
+            var inString = false
+            var escaped = false
+            for (ch in trimmed) {
+                if (escaped) {
+                    escaped = false
+                    continue
+                }
+                if (inString) {
+                    if (ch == '\\') {
+                        escaped = true
+                    } else if (ch == '"') {
+                        inString = false
+                    }
+                    continue
+                }
+                when (ch) {
+                    '"' -> inString = true
+                    '[', '{' -> {
+                        depth++
+                        require(depth <= MAX_JSON_DEPTH) { "Catalog snapshot nesting exceeds depth limit" }
+                    }
+                    ']', '}' -> {
+                        depth--
+                        require(depth >= 0) { "Unbalanced JSON brackets in catalog snapshot" }
+                    }
+                }
+            }
+            require(!inString && depth == 0) { "Unterminated JSON structure in catalog snapshot" }
+        }
+
+        fun parseCatalogSnapshotJson(rawJson: String): List<EncryptedMedia> {
+            validateSnapshotJsonStructure(rawJson)
+            val array = JSONArray(rawJson)
+            require(array.length() <= MAX_CATALOG_ENTRIES) { "Catalog entry count exceeds limit: ${array.length()}" }
+            val list = ArrayList<EncryptedMedia>(minOf(array.length(), 1024))
+            for (i in 0 until array.length()) {
+                val obj = array.optJSONObject(i)
+                    ?: throw IllegalArgumentException("Catalog entry #$i is not a JSON object")
+                list.add(fromJson(obj))
+            }
+            return list
+        }
+
         fun fromJson(json: JSONObject): EncryptedMedia {
+            val id = json.optString("id", "").trim()
+            val blobFileName = json.optString("blobFileName", "").trim()
+            require(id.isNotEmpty() && blobFileName.isNotEmpty()) { "Catalog record missing id or blobFileName" }
             val parsedTags = mutableListOf<String>()
             val jsonTags = json.optJSONArray("tags")
             if (jsonTags != null) {
-                for (i in 0 until jsonTags.length()) {
+                val tagCap = minOf(jsonTags.length(), 256)
+                for (i in 0 until tagCap) {
                     val tag = jsonTags.optString(i, "").trim()
                     if (tag.isNotEmpty()) parsedTags.add(tag)
                 }
             }
             return EncryptedMedia(
-                id = json.getString("id"),
-                blobFileName = json.getString("blobFileName"),
+                id = id,
+                blobFileName = blobFileName,
                 dateAdded = json.optLong("dateAdded", System.currentTimeMillis()),
                 originalDate = json.optLong("originalDate", System.currentTimeMillis()),
                 width = json.optInt("width", 0),
@@ -68,7 +126,7 @@ data class EncryptedMedia(
                 tags = parsedTags.distinct(),
                 notes = json.optString("notes", ""),
                 wrappedFileKeyBase64 = if (json.has("wrappedFileKey") && !json.isNull("wrappedFileKey")) {
-                    json.getString("wrappedFileKey")
+                    json.optString("wrappedFileKey", "")
                 } else null
             )
         }

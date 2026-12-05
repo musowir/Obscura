@@ -24,6 +24,13 @@ data class VaultKeyHeader(
         const val MAGIC = 0x4F42534B // ASCII "OBSK"
         const val CURRENT_VERSION = 2
         const val MAX_SLOTS = 8
+        const val MAX_HEADER_BYTES = 1024 * 1024 // 1 MiB cap for untrusted header reads
+        const val MAX_SALT_BYTES = 1024
+        const val MAX_IV_BYTES = 64
+        const val MAX_WRAPPED_VMK_BYTES = 1024
+        const val MAX_ARGON2_ITERATIONS = 1_000_000
+        const val MAX_ARGON2_MEMORY_KIB = 16_777_216
+        const val MAX_ARGON2_PARALLELISM = 64
 
         /**
          * Serializes the header into a binary representation for disk persistence.
@@ -66,6 +73,7 @@ data class VaultKeyHeader(
          * @throws IllegalArgumentException if the magic or version is invalid.
          */
         fun deserialize(bytes: ByteArray): VaultKeyHeader {
+            require(bytes.size <= MAX_HEADER_BYTES) { "Vault header too large: ${bytes.size}" }
             val byteIn = ByteArrayInputStream(bytes)
             val dataIn = DataInputStream(byteIn)
 
@@ -86,12 +94,16 @@ data class VaultKeyHeader(
                 val slotType = dataIn.readInt()
 
                 val saltLen = dataIn.readInt()
+                require(saltLen in 16..MAX_SALT_BYTES) { "Invalid salt length: $saltLen" }
                 val salt = ByteArray(saltLen)
                 dataIn.readFully(salt)
 
                 val iterations = dataIn.readInt()
                 val memoryKiB = dataIn.readInt()
                 val parallelism = dataIn.readInt()
+                require(iterations in 1..MAX_ARGON2_ITERATIONS) { "Invalid Argon2 iterations: $iterations" }
+                require(memoryKiB in 8..MAX_ARGON2_MEMORY_KIB) { "Invalid Argon2 memory: $memoryKiB" }
+                require(parallelism in 1..MAX_ARGON2_PARALLELISM) { "Invalid Argon2 parallelism: $parallelism" }
                 val params = Argon2KeyDerivation.Argon2Params(
                     iterations = iterations,
                     memoryKiB = memoryKiB,
@@ -100,10 +112,12 @@ data class VaultKeyHeader(
                 )
 
                 val ivLen = dataIn.readInt()
+                require(ivLen in 1..MAX_IV_BYTES) { "Invalid IV length: $ivLen" }
                 val iv = ByteArray(ivLen)
                 dataIn.readFully(iv)
 
                 val wrappedVmkLen = dataIn.readInt()
+                require(wrappedVmkLen in 1..MAX_WRAPPED_VMK_BYTES) { "Invalid wrapped VMK length: $wrappedVmkLen" }
                 val wrappedVmk = ByteArray(wrappedVmkLen)
                 dataIn.readFully(wrappedVmk)
 

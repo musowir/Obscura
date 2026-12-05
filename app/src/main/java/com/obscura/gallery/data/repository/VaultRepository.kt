@@ -450,12 +450,7 @@ class VaultRepository(private val context: Context) {
         try {
             val text = readEncryptedMetadataFile("catalog.enc", "catalog.json", "obscura:catalog-snapshot:v2")
                 ?: return emptyList()
-            val array = JSONArray(text)
-            val list = mutableListOf<EncryptedMedia>()
-            for (i in 0 until array.length()) {
-                list.add(EncryptedMedia.fromJson(array.getJSONObject(i)))
-            }
-            return list
+            return EncryptedMedia.parseCatalogSnapshotJson(text)
         } catch (e: Exception) {
             DebugLogger.e("VaultRepo", "Failed to load catalog snapshot", e)
             return emptyList()

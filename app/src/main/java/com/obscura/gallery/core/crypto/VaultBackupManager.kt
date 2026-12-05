@@ -28,6 +28,8 @@ object VaultBackupManager {
     private const val RECOVERY_KEY_BYTES = 32
     private const val BACKUP_MEDIA_ID = "obscura-recovery-backup-v1"
     private const val HKDF_INFO_BACKUP = "obscura:backup-key:v1"
+    private const val MAX_ARCHIVE_ENTRIES = 100_000
+    private const val MAX_ENTRY_PAYLOAD_BYTES = 512L * 1024 * 1024 // 512 MiB cap per entry
 
     private const val ENTRY_VMK = "__vmk__"
     private const val ENTRY_CATALOG_JSON = "__catalog_json__"
@@ -226,16 +228,19 @@ object VaultBackupManager {
             require(version == BACKUP_VERSION) { "Unsupported backup version: $version" }
 
             val buffer = ByteArray(32768)
+            var entryCount = 0
             while (true) {
                 val nameLen = archiveIn.readInt()
                 if (nameLen == -1) break
+                entryCount++
+                require(entryCount <= MAX_ARCHIVE_ENTRIES) { "Backup archive entry count exceeds safety limit" }
                 require(nameLen in 1..4096) { "Corrupt archive entry name length: $nameLen" }
 
                 val nameBytes = ByteArray(nameLen)
                 archiveIn.readFully(nameBytes)
                 val entryName = String(nameBytes, Charsets.UTF_8)
                 val payloadLen = archiveIn.readLong()
-                require(payloadLen >= 0L) { "Negative payload length for $entryName" }
+                require(payloadLen in 0L..MAX_ENTRY_PAYLOAD_BYTES) { "Invalid payload length for $entryName: $payloadLen" }
 
                 when {
                     entryName == ENTRY_VMK -> {

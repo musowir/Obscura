@@ -22,9 +22,12 @@ import kotlinx.coroutines.flow.asSharedFlow
  */
 class AttemptLimiter(
     private val stateFile: File,
-    private val hmacKey: ByteArray,
-    private val timeProvider: TimeProvider = SystemTimeProvider
+    hmacKey: ByteArray,
+    private val timeProvider: TimeProvider = SystemTimeProvider,
+    private val allowLegacyV1FallbackKey: ByteArray? = null
 ) {
+    private var activeHmacKey: ByteArray = hmacKey.clone()
+    private var legacyFallbackKey: ByteArray? = allowLegacyV1FallbackKey?.clone()
 
     interface TimeProvider {
         /** Monotonic elapsed time in milliseconds (e.g. SystemClock.elapsedRealtime). */
@@ -68,7 +71,31 @@ class AttemptLimiter(
 
     companion object {
         private const val HMAC_ALGORITHM = "HmacSHA256"
-        private const val STATE_VERSION = 1
+        private const val LEGACY_STATE_VERSION = 1
+        private const val STATE_VERSION = 2
+        const val LIMITER_HKDF_INFO = "obscura:limiter:v1"
+        const val MAX_LOCKOUT_SECONDS = 3600L
+
+        /**
+         * Derives the 256-bit device-bound HMAC key from the Keystore-protected device secret
+         * via HKDF-SHA256 with domain label `obscura:limiter:v1` (A3).
+         */
+        @JvmStatic
+        fun deriveDeviceBoundHmacKey(deviceSecret: ByteArray): ByteArray {
+            require(deviceSecret.isNotEmpty()) { "Device secret must not be empty" }
+            return Hkdf.extractAndExpand(
+                salt = null,
+                ikm = deviceSecret,
+                info = LIMITER_HKDF_INFO.toByteArray(Charsets.UTF_8),
+                length = 32
+            )
+        }
+
+        /**
+         * Returns the legacy v1 key solely for one-time migration of pre-A3 active lockouts.
+         */
+        @JvmStatic
+        fun legacyPreMigrationKey(): ByteArray = ByteArray(32) { (it * 7 + 13).toByte() }
 
         /**
          * Returns escalating lockout delay in seconds based on consecutive failed attempts.
@@ -81,7 +108,7 @@ class AttemptLimiter(
                 failedCount == 7 -> 300L      // 5 minutes
                 failedCount == 8 -> 900L      // 15 minutes
                 failedCount == 9 -> 1800L     // 30 minutes
-                else -> 3600L                 // 1 hour
+                else -> MAX_LOCKOUT_SECONDS   // 1 hour
             }
         }
     }
@@ -150,6 +177,43 @@ class AttemptLimiter(
         return loadState().failedCount
     }
 
+    /**
+     * Migrates any persisted limiter state to a device-bound HKDF HMAC key without resetting
+     * active lockouts or failure counts, then purges legacy migration fallback capability.
+     */
+    @Synchronized
+    fun migrateToDeviceBoundKey(newDeviceBoundHmacKey: ByteArray, legacyKey: ByteArray? = null) {
+        require(newDeviceBoundHmacKey.size == 32) { "Limiter HMAC key must be 32 bytes" }
+        val existingState = if (stateFile.exists()) {
+            val bytes = stateFile.readBytes()
+            parseAndVerify(bytes, newDeviceBoundHmacKey, expectedVersion = STATE_VERSION)
+                ?: parseAndVerify(bytes, activeHmacKey, expectedVersion = STATE_VERSION)
+                ?: parseAndVerify(bytes, activeHmacKey, expectedVersion = LEGACY_STATE_VERSION)
+                ?: legacyKey?.let { parseAndVerify(bytes, it, expectedVersion = LEGACY_STATE_VERSION) }
+                ?: maxLockoutState()
+        } else {
+            LimiterState(0, 0L, 0L)
+        }
+
+        Arrays.fill(activeHmacKey, 0.toByte())
+        activeHmacKey = newDeviceBoundHmacKey.clone()
+        legacyFallbackKey?.let { Arrays.fill(it, 0.toByte()) }
+        legacyFallbackKey = null
+
+        if (stateFile.exists()) {
+            saveState(existingState)
+        }
+    }
+
+    private fun maxLockoutState(): LimiterState {
+        val maxDelayMs = MAX_LOCKOUT_SECONDS * 1000L
+        return LimiterState(
+            failedCount = 10,
+            lockoutUntilMonotonicMs = timeProvider.elapsedRealtimeMs() + maxDelayMs,
+            lockoutUntilWallClockMs = timeProvider.currentTimeMillis() + maxDelayMs
+        )
+    }
+
     private fun loadState(): LimiterState {
         if (!stateFile.exists()) {
             return LimiterState(0, 0L, 0L)
@@ -157,32 +221,43 @@ class AttemptLimiter(
 
         return try {
             val bytes = stateFile.readBytes()
+            parseAndVerify(bytes, activeHmacKey, expectedVersion = STATE_VERSION)
+                ?: legacyFallbackKey?.let { parseAndVerify(bytes, it, expectedVersion = LEGACY_STATE_VERSION) }
+                ?: maxLockoutState()
+        } catch (_: Exception) {
+            maxLockoutState()
+        }
+    }
+
+    private fun parseAndVerify(
+        bytes: ByteArray,
+        verificationKey: ByteArray,
+        expectedVersion: Int
+    ): LimiterState? {
+        return try {
             val byteIn = ByteArrayInputStream(bytes)
             val dataIn = DataInputStream(byteIn)
 
             val version = dataIn.readInt()
-            if (version != STATE_VERSION) {
-                // Unknown version, treat as locked out
-                return LimiterState(10, timeProvider.elapsedRealtimeMs() + 3600_000L, timeProvider.currentTimeMillis() + 3600_000L)
-            }
+            if (version != expectedVersion) return null
 
             val count = dataIn.readInt()
             val monotonicMs = dataIn.readLong()
             val wallClockMs = dataIn.readLong()
             val sigLen = dataIn.readInt()
+            if (sigLen <= 0 || sigLen > 64) return null
             val signature = ByteArray(sigLen)
             dataIn.readFully(signature)
+            if (byteIn.available() != 0) return null
 
-            val expectedSig = computeHmac(count, monotonicMs, wallClockMs)
+            val expectedSig = computeHmacWithKey(verificationKey, count, monotonicMs, wallClockMs)
             if (!constantTimeEquals(expectedSig, signature)) {
-                // State file was tampered with! Fail closed into maximum lockout
-                return LimiterState(10, timeProvider.elapsedRealtimeMs() + 3600_000L, timeProvider.currentTimeMillis() + 3600_000L)
+                return null
             }
 
             LimiterState(count, monotonicMs, wallClockMs)
         } catch (_: Exception) {
-            // Read error or truncation, fail closed
-            LimiterState(10, timeProvider.elapsedRealtimeMs() + 3600_000L, timeProvider.currentTimeMillis() + 3600_000L)
+            null
         }
     }
 
@@ -209,8 +284,17 @@ class AttemptLimiter(
     }
 
     private fun computeHmac(count: Int, monotonicMs: Long, wallClockMs: Long): ByteArray {
+        return computeHmacWithKey(activeHmacKey, count, monotonicMs, wallClockMs)
+    }
+
+    private fun computeHmacWithKey(
+        key: ByteArray,
+        count: Int,
+        monotonicMs: Long,
+        wallClockMs: Long
+    ): ByteArray {
         val mac = Mac.getInstance(HMAC_ALGORITHM)
-        mac.init(SecretKeySpec(hmacKey, HMAC_ALGORITHM))
+        mac.init(SecretKeySpec(key, HMAC_ALGORITHM))
 
         val buffer = ByteBuffer.allocate(4 + 8 + 8)
         buffer.putInt(count)

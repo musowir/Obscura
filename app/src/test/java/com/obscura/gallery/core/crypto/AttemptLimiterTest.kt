@@ -8,8 +8,13 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import java.io.ByteArrayOutputStream
+import java.io.DataOutputStream
 import java.io.File
+import java.nio.ByteBuffer
 import java.security.SecureRandom
+import javax.crypto.Mac
+import javax.crypto.spec.SecretKeySpec
 
 class AttemptLimiterTest {
 
@@ -136,9 +141,10 @@ class AttemptLimiterTest {
 
         // Reload limiter with tampered state
         val tamperedLimiter = AttemptLimiter(stateFile, hmacKey, fakeTime)
-        // Tampered file should fail closed into maximum lockout
+        // Tampered file should fail closed into maximum lockout, not reset
         assertTrue("Tampered state file must fail closed", tamperedLimiter.isLockedOut())
-        assertTrue(tamperedLimiter.getRemainingLockoutSeconds() > 0)
+        assertEquals(10, tamperedLimiter.getFailedAttemptCount())
+        assertEquals(AttemptLimiter.MAX_LOCKOUT_SECONDS, tamperedLimiter.getRemainingLockoutSeconds())
     }
 
     @Test
@@ -196,5 +202,65 @@ class AttemptLimiterTest {
                 threshold = threshold
             )
         )
+    }
+
+    @Test
+    fun testHkdfLimiterKeyDerivationAndLegacyMigrationPreservesActiveLockout() {
+        val deviceSecretA = ByteArray(32) { (it + 11).toByte() }
+        val deviceSecretB = ByteArray(32) { (it + 22).toByte() }
+        val derivedA = AttemptLimiter.deriveDeviceBoundHmacKey(deviceSecretA)
+        val derivedB = AttemptLimiter.deriveDeviceBoundHmacKey(deviceSecretB)
+
+        val expectedA = Hkdf.extractAndExpand(
+            salt = null,
+            ikm = deviceSecretA,
+            info = "obscura:limiter:v1".toByteArray(Charsets.UTF_8),
+            length = 32
+        )
+        assertTrue(expectedA.contentEquals(derivedA))
+        assertFalse(derivedA.contentEquals(derivedB))
+
+        // Write a pre-A3 v1 state file representing 7 failed attempts (300s lockout)
+        val legacyKey = AttemptLimiter.legacyPreMigrationKey()
+        val count = 7
+        val monotonicUntil = fakeTime.monotonicMs + 300_000L
+        val wallUntil = fakeTime.wallClockMs + 300_000L
+        val mac = Mac.getInstance("HmacSHA256").apply {
+            init(SecretKeySpec(legacyKey, "HmacSHA256"))
+        }
+        val payload = ByteBuffer.allocate(20).putInt(count).putLong(monotonicUntil).putLong(wallUntil).array()
+        val sig = mac.doFinal(payload)
+        val bos = ByteArrayOutputStream()
+        DataOutputStream(bos).use { dos ->
+            dos.writeInt(1) // LEGACY_STATE_VERSION
+            dos.writeInt(count)
+            dos.writeLong(monotonicUntil)
+            dos.writeLong(wallUntil)
+            dos.writeInt(sig.size)
+            dos.write(sig)
+        }
+        stateFile.writeBytes(bos.toByteArray())
+
+        // Migrate onto HKDF key without resetting active lockout
+        val migratingLimiter = AttemptLimiter(
+            stateFile = stateFile,
+            hmacKey = derivedA,
+            timeProvider = fakeTime,
+            allowLegacyV1FallbackKey = legacyKey
+        )
+        migratingLimiter.migrateToDeviceBoundKey(derivedA, legacyKey)
+
+        val postMigration = AttemptLimiter(stateFile, derivedA, fakeTime)
+        assertEquals(7, postMigration.getFailedAttemptCount())
+        assertEquals(300L, postMigration.getRemainingLockoutSeconds())
+        assertTrue(postMigration.isLockedOut())
+
+        // Editing state file (e.g. forging count = 0 with legacy key or flipping bytes) fails into MAX lockout
+        val edited = stateFile.readBytes()
+        edited[7] = 0 // attempt resetting failed count bytes
+        stateFile.writeBytes(edited)
+        val postEdit = AttemptLimiter(stateFile, derivedA, fakeTime)
+        assertEquals(10, postEdit.getFailedAttemptCount())
+        assertEquals(AttemptLimiter.MAX_LOCKOUT_SECONDS, postEdit.getRemainingLockoutSeconds())
     }
 }

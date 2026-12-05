@@ -33,6 +33,7 @@ class KeystoreManager(
         const val DEFAULT_BIOMETRIC_KEY_ALIAS = "obscura_vault_biometric_key_v2"
         const val DEFAULT_DEVICE_SECRET_ALIAS = "obscura_device_secret_key_v2"
         const val DEFAULT_DEVICE_SECRET_ALIAS_V3 = "obscura_device_secret_key_v3"
+        const val DEFAULT_LIMITER_WRAP_ALIAS = "obscura_limiter_wrap_key_v1"
         const val DEVICE_SECRET_AUTH_WINDOW_SECONDS = 30
         const val GCM_TAG_LENGTH_BITS = 128
         const val AES_GCM_TRANSFORMATION = "AES/GCM/NoPadding"
@@ -67,7 +68,8 @@ class KeystoreManager(
 
     enum class KeyAuthMode {
         PER_USE_BIOMETRIC,
-        TIMED_DEVICE_CREDENTIAL
+        TIMED_DEVICE_CREDENTIAL,
+        UNLOCKED_DEVICE_ONLY
     }
 
     data class DeviceSecretAuthPolicy(
@@ -215,7 +217,7 @@ class KeystoreManager(
             .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
             .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
             .setKeySize(256)
-            .setUserAuthenticationRequired(true)
+            .setUserAuthenticationRequired(authMode != KeyAuthMode.UNLOCKED_DEVICE_ONLY)
 
         when (authMode) {
             KeyAuthMode.PER_USE_BIOMETRIC -> {
@@ -246,6 +248,10 @@ class KeystoreManager(
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
                     specBuilder.setInvalidatedByBiometricEnrollment(policy.invalidateOnBiometricEnrollment)
                 }
+            }
+            KeyAuthMode.UNLOCKED_DEVICE_ONLY -> {
+                // Available immediately at app startup while device is unlocked so passive lockout UI
+                // and biometric failure counters can seal/verify limiter state with hardware protection.
             }
         }
 
@@ -496,6 +502,45 @@ class KeystoreManager(
             throw VaultKeyLostException("Device hardware key invalidated", e)
         } catch (e: UnrecoverableKeyException) {
             throw VaultKeyLostException("Device hardware key unrecoverable", e)
+        }
+    }
+
+    /**
+     * Wraps the HKDF-derived AttemptLimiter HMAC key with an unlocked-device hardware key so
+     * passive LockScreen lockout checks can verify limiter.state without credential prompts.
+     */
+    fun wrapLimiterHmacKey(
+        derivedHmacKey: ByteArray,
+        alias: String = DEFAULT_LIMITER_WRAP_ALIAS
+    ): WrappedKeystoreSecret {
+        if (!keyStore.containsAlias(alias)) {
+            generateKeyInternal(alias, isStrongBox = false, authMode = KeyAuthMode.UNLOCKED_DEVICE_ONLY)
+        }
+        val key = getSecretKey(alias)
+        val cipher = Cipher.getInstance(AES_GCM_TRANSFORMATION)
+        cipher.init(Cipher.ENCRYPT_MODE, key)
+        return WrappedKeystoreSecret(
+            iv = cipher.iv,
+            ciphertext = cipher.doFinal(derivedHmacKey)
+        )
+    }
+
+    /**
+     * Unwraps the HKDF-derived AttemptLimiter HMAC key from Keystore storage.
+     */
+    fun unwrapLimiterHmacKey(
+        wrappedBytes: ByteArray,
+        ivBytes: ByteArray,
+        alias: String = DEFAULT_LIMITER_WRAP_ALIAS
+    ): ByteArray? {
+        return try {
+            if (!keyStore.containsAlias(alias)) return null
+            val key = getSecretKey(alias)
+            val cipher = Cipher.getInstance(AES_GCM_TRANSFORMATION)
+            cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(GCM_TAG_LENGTH_BITS, ivBytes))
+            cipher.doFinal(wrappedBytes)
+        } catch (_: Exception) {
+            null
         }
     }
 

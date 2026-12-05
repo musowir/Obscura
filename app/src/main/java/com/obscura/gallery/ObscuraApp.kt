@@ -37,8 +37,58 @@ class ObscuraApp : Application(), Application.ActivityLifecycleCallbacks {
     }
 
     val attemptLimiter: AttemptLimiter by lazy {
-        val hmacKey = ByteArray(32) { (it * 7 + 13).toByte() }
-        AttemptLimiter(File(noBackupFilesDir, "limiter.state"), hmacKey)
+        val stateFile = File(noBackupFilesDir, "limiter.state")
+        val initialKey = loadOrCreateInitialLimiterKey()
+        val legacyFallback = if (!preferences.isLimiterHkdfMigrated && stateFile.exists()) {
+            AttemptLimiter.legacyPreMigrationKey()
+        } else {
+            null
+        }
+        try {
+            AttemptLimiter(
+                stateFile = stateFile,
+                hmacKey = initialKey,
+                allowLegacyV1FallbackKey = legacyFallback
+            )
+        } finally {
+            java.util.Arrays.fill(initialKey, 0.toByte())
+            legacyFallback?.let { java.util.Arrays.fill(it, 0.toByte()) }
+        }
+    }
+
+    private fun loadOrCreateInitialLimiterKey(): ByteArray {
+        val wrapped = preferences.wrappedLimiterKey?.let { Base64.decode(it, Base64.NO_WRAP) }
+        val iv = preferences.limiterKeyIv?.let { Base64.decode(it, Base64.NO_WRAP) }
+        if (wrapped != null && iv != null) {
+            keystoreManager.unwrapLimiterHmacKey(wrapped, iv)?.let { return it }
+        }
+        val randomBootstrap = ByteArray(32).also { java.security.SecureRandom().nextBytes(it) }
+        return try {
+            val sealed = keystoreManager.wrapLimiterHmacKey(randomBootstrap)
+            preferences.wrappedLimiterKey = Base64.encodeToString(sealed.ciphertext, Base64.NO_WRAP)
+            preferences.limiterKeyIv = Base64.encodeToString(sealed.iv, Base64.NO_WRAP)
+            randomBootstrap.clone()
+        } finally {
+            java.util.Arrays.fill(randomBootstrap, 0.toByte())
+        }
+    }
+
+    private fun ensureLimiterBoundToDeviceSecret(deviceSecret: ByteArray) {
+        if (preferences.isLimiterHkdfMigrated && preferences.wrappedLimiterKey != null && preferences.limiterKeyIv != null) {
+            return
+        }
+        val derivedKey = AttemptLimiter.deriveDeviceBoundHmacKey(deviceSecret)
+        val legacyKey = if (!preferences.isLimiterHkdfMigrated) AttemptLimiter.legacyPreMigrationKey() else null
+        try {
+            attemptLimiter.migrateToDeviceBoundKey(derivedKey, legacyKey)
+            val sealed = keystoreManager.wrapLimiterHmacKey(derivedKey)
+            preferences.wrappedLimiterKey = Base64.encodeToString(sealed.ciphertext, Base64.NO_WRAP)
+            preferences.limiterKeyIv = Base64.encodeToString(sealed.iv, Base64.NO_WRAP)
+            preferences.isLimiterHkdfMigrated = true
+        } finally {
+            java.util.Arrays.fill(derivedKey, 0.toByte())
+            legacyKey?.let { java.util.Arrays.fill(it, 0.toByte()) }
+        }
     }
 
     fun disableAndWipeBiometrics() {
@@ -91,6 +141,7 @@ class ObscuraApp : Application(), Application.ActivityLifecycleCallbacks {
                 throw e
             }
         }
+        ensureLimiterBoundToDeviceSecret(secret)
         return secret
     }
 

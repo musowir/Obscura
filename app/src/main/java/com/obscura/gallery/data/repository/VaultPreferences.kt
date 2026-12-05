@@ -46,6 +46,9 @@ class VaultPreferences(context: Context) {
         private const val KEY_WRAPPED_DEVICE_SECRET = "wrapped_device_secret"
         private const val KEY_DEVICE_SECRET_IV = "device_secret_iv"
         private const val KEY_DEVICE_SECRET_ALIAS = "device_secret_key_alias"
+        private const val KEY_WRAPPED_LIMITER_KEY = "wrapped_limiter_hmac_key"
+        private const val KEY_LIMITER_KEY_IV = "limiter_hmac_key_iv"
+        private const val KEY_LIMITER_V2_MIGRATED = "limiter_hkdf_v2_migrated"
         private const val KEY_ARGON2_ITERATIONS = "argon2_calibrated_iters"
         private const val KEY_ARGON2_MEM_KIB = "argon2_calibrated_mem_kib"
         private const val KEY_PANIC_SHAKE = "panic_shake_lock_enabled"
@@ -172,6 +175,18 @@ class VaultPreferences(context: Context) {
     var deviceSecretKeyAlias: String?
         get() = prefs.getString(KEY_DEVICE_SECRET_ALIAS, null)
         set(value) = prefs.edit().putString(KEY_DEVICE_SECRET_ALIAS, value).apply()
+
+    var wrappedLimiterKey: String?
+        get() = prefs.getString(KEY_WRAPPED_LIMITER_KEY, null)
+        set(value) = prefs.edit().putString(KEY_WRAPPED_LIMITER_KEY, value).apply()
+
+    var limiterKeyIv: String?
+        get() = prefs.getString(KEY_LIMITER_KEY_IV, null)
+        set(value) = prefs.edit().putString(KEY_LIMITER_KEY_IV, value).apply()
+
+    var isLimiterHkdfMigrated: Boolean
+        get() = prefs.getBoolean(KEY_LIMITER_V2_MIGRATED, false)
+        set(value) = prefs.edit().putBoolean(KEY_LIMITER_V2_MIGRATED, value).apply()
 
     var calibratedArgon2Iterations: Int
         get() = prefs.getInt(KEY_ARGON2_ITERATIONS, 0)

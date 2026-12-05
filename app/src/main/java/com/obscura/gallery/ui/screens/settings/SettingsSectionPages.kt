@@ -63,9 +63,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.obscura.gallery.BuildConfig
 import com.obscura.gallery.R
+import com.obscura.gallery.core.keystore.BiometricAuthHelper
 import com.obscura.gallery.core.session.VaultSessionManager
 import com.obscura.gallery.crypto.SecureMemory
 import com.obscura.gallery.ui.components.ApertureSpinner
@@ -558,9 +560,27 @@ fun SettingsSectionScreen(
             ChangePasscodeDialog(
                 onDismiss = { showChangePasscodeDialog = false },
                 onConfirm = { oldPin, newPin ->
-                    viewModel.changePasscode(oldPin, newPin, isDecoy) {
-                        showChangePasscodeDialog = false
+                    fun submitPasscodeChange() {
+                        viewModel.changePasscode(
+                            oldPin = oldPin,
+                            newPin = newPin,
+                            isDecoySession = isDecoy,
+                            onCredentialRequired = {
+                                val act = context as? FragmentActivity
+                                if (act != null) {
+                                    BiometricAuthHelper.launchDeviceCredentialPrompt(
+                                        activity = act,
+                                        onAuthorized = { submitPasscodeChange() }
+                                    )
+                                } else {
+                                    viewModel.emitStatusMessage("Confirm device screen lock and retry")
+                                }
+                            }
+                        ) {
+                            showChangePasscodeDialog = false
+                        }
                     }
+                    submitPasscodeChange()
                 }
             )
         }
@@ -569,9 +589,25 @@ fun SettingsSectionScreen(
             ConfigureDecoyDialog(
                 onDismiss = { showDecoyDialog = false },
                 onConfirm = { decoyPin ->
-                    viewModel.configureDecoyPasscode(decoyPin) { ok ->
-                        if (ok) showDecoyDialog = false
+                    fun submitDecoyConfig() {
+                        viewModel.configureDecoyPasscode(
+                            decoyPin = decoyPin,
+                            onCredentialRequired = {
+                                val act = context as? FragmentActivity
+                                if (act != null) {
+                                    BiometricAuthHelper.launchDeviceCredentialPrompt(
+                                        activity = act,
+                                        onAuthorized = { submitDecoyConfig() }
+                                    )
+                                } else {
+                                    viewModel.emitStatusMessage("Confirm device screen lock and retry")
+                                }
+                            }
+                        ) { ok ->
+                            if (ok) showDecoyDialog = false
+                        }
                     }
+                    submitDecoyConfig()
                 }
             )
         }

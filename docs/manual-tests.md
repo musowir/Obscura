@@ -43,30 +43,34 @@ Ensure that cancelling biometric authentication does not lock out the user, does
 
 ---
 
-## Test 3: Lock-Screen Removal & "Vault Key Lost" State Recovery
+## Test 3: Lock-Screen Removal & "Vault Key Lost" State Recovery (A1 / D1 Option 1)
 
 ### Objective
-Verify that removing or modifying the Android OS lock screen permanently invalidates the Keystore key, and that Obscura presents the defined **"Vault Key Lost"** state with an actionable recovery path rather than crashing or silently wiping.
+Verify that removing or modifying the Android OS lock screen permanently invalidates the credential-bound device-secret Keystore key (`AUTH_DEVICE_CREDENTIAL | AUTH_BIOMETRIC_STRONG`, 30s auth window), and that Obscura presents the defined **"Vault Key Lost"** state without offering a broken passcode bypass.
 
 ### Preconditions
-- Vault contains imported media.
-- Device has lock screen security active (PIN/Pattern + Biometric).
+- Vault initialized with OS screen lock active (PIN/Pattern/Password) and contains imported media.
+- Encrypted backup + recovery key saved beforehand for restoration test.
 
 ### Procedure
-1. Exit Obscura and navigate to Android OS **Settings > Security > Screen lock**.
-2. Change the screen lock to **None** or **Swipe** (this removes the Keystore master keys and all enrolled biometric templates).
-3. Re-launch Obscura.
-4. When Obscura attempts to access the Keystore key:
-   - `KeyPermanentlyInvalidatedException` or `UnrecoverableKeyException` is caught by `KeystoreManager`.
-   - The app transitions into the **Vault Key Lost** state.
-5. Verify the screen displays:
-   - Clear, plain-language explanation: *"The device lock screen was removed or changed, which permanently destroyed the hardware encryption key."*
-   - One actionable button: **"Restore with Recovery Key"** or **"Enter App Passcode"** (which unwraps the VMK via Slot 0 using pure Argon2id without Keystore dependency if configured).
+1. Launch Obscura, enter passcode, and verify the OS credential prompt (`Confirm your device screen lock`) authorizes `obscura_device_secret_key_v3` before unlocking the vault.
+2. Exit Obscura and navigate to Android OS **Settings > Security > Screen lock**.
+3. Change the screen lock to **None** or **Swipe** (removing OS credential security destroys Keystore keys bound to `AUTH_DEVICE_CREDENTIAL | AUTH_BIOMETRIC_STRONG`).
+4. Re-launch Obscura and submit the passcode (or trigger biometric prompt).
+5. Observe `KeystoreManager.unwrapOrCreateDeviceSecret`:
+   - `KeyPermanentlyInvalidatedException`, `UnrecoverableKeyException`, or `!isDeviceSecure` triggers `VaultKeyLostException`.
+   - The app transitions into the **Vault Key Lost** state with `allowPasscodeFallback = false`.
+6. Verify the screen displays:
+   - Clear explanation that removing the lock screen permanently destroyed the hardware device-secret key.
+   - Action button **"Restore from backup"** opening the recovery screen.
 
 ### Expected Result
 - No unhandled exceptions or crashes.
-- No silent vault erasure.
-- Clear guidance explaining hardware invalidation and providing the recovery path.
+- Passcode path refuses to open after lock-screen removal.
+- Re-enabling a screen lock + restoring encrypted backup with recovery key cleanly recovers all items.
+
+### Observed Result (iQOO Neo 9 Pro)
+`pending device run`
 
 ---
 

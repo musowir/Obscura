@@ -44,6 +44,7 @@ class VaultPreferences(context: Context) {
         private const val KEY_SORT_ORDER = "gallery_sort_order"
         private const val KEY_WRAPPED_DEVICE_SECRET = "wrapped_device_secret"
         private const val KEY_DEVICE_SECRET_IV = "device_secret_iv"
+        private const val KEY_DEVICE_SECRET_ALIAS = "device_secret_key_alias"
         private const val KEY_ARGON2_ITERATIONS = "argon2_calibrated_iters"
         private const val KEY_ARGON2_MEM_KIB = "argon2_calibrated_mem_kib"
         private const val KEY_PANIC_SHAKE = "panic_shake_lock_enabled"
@@ -152,6 +153,10 @@ class VaultPreferences(context: Context) {
     var deviceSecretIv: String?
         get() = prefs.getString(KEY_DEVICE_SECRET_IV, null)
         set(value) = prefs.edit().putString(KEY_DEVICE_SECRET_IV, value).apply()
+
+    var deviceSecretKeyAlias: String?
+        get() = prefs.getString(KEY_DEVICE_SECRET_ALIAS, null)
+        set(value) = prefs.edit().putString(KEY_DEVICE_SECRET_ALIAS, value).apply()
 
     var calibratedArgon2Iterations: Int
         get() = prefs.getInt(KEY_ARGON2_ITERATIONS, 0)

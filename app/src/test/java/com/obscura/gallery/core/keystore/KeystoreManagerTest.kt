@@ -84,4 +84,49 @@ class KeystoreManagerTest {
         assertFalse(manager.isValidPrimaryBiometricPayload(legacyUnbound))
         assertFalse(manager.isValidPrimaryBiometricPayload(tamperedRole))
     }
+
+    @Test
+    fun testDeviceSecretAuthPolicyBindsCredentialWithoutBiometricEnrollmentInvalidation() {
+        val api34 = KeystoreManager.deviceSecretAuthPolicy(34)
+        assertTrue(api34.requireUserAuth)
+        assertEquals(KeystoreManager.DEVICE_SECRET_AUTH_WINDOW_SECONDS, api34.timeoutSeconds)
+        assertTrue(api34.allowDeviceCredential)
+        assertTrue(api34.allowBiometricStrong)
+        assertFalse(api34.invalidateOnBiometricEnrollment)
+
+        val api29 = KeystoreManager.deviceSecretAuthPolicy(29)
+        assertTrue(api29.requireUserAuth)
+        assertEquals(KeystoreManager.DEVICE_SECRET_AUTH_WINDOW_SECONDS, api29.timeoutSeconds)
+        assertTrue(api29.allowDeviceCredential)
+        assertFalse(api29.allowBiometricStrong)
+        assertFalse(api29.invalidateOnBiometricEnrollment)
+    }
+
+    @Test
+    fun testUnsecureLockScreenRejectedOnSetupAndExistingVault() {
+        val manager = KeystoreManager()
+        try {
+            manager.unwrapOrCreateDeviceSecret(
+                wrappedBytes = null,
+                ivBytes = null,
+                onPersistNewWrapped = {},
+                isDeviceSecure = false
+            )
+            fail("Expected DeviceLockScreenNotSetException during fresh setup without lock screen")
+        } catch (_: KeystoreManager.DeviceLockScreenNotSetException) {
+            // Expected
+        }
+
+        try {
+            manager.unwrapOrCreateDeviceSecret(
+                wrappedBytes = byteArrayOf(1, 2, 3),
+                ivBytes = byteArrayOf(4, 5, 6),
+                onPersistNewWrapped = {},
+                isDeviceSecure = false
+            )
+            fail("Expected VaultKeyLostException when lock screen removed for existing vault")
+        } catch (_: KeystoreManager.VaultKeyLostException) {
+            // Expected
+        }
+    }
 }

@@ -107,6 +107,7 @@ fun LockScreen(
     onUnlocked: () -> Unit,
     onBiometricRequest: (onAuthenticated: (ByteArray) -> Unit, onCancelled: () -> Unit, onKeyLost: () -> Unit) -> Unit,
     onBiometricEnroll: (ByteArray, (Boolean) -> Unit) -> Unit = { _, done -> done(false) },
+    onDeviceCredentialRequest: (onAuthorized: () -> Unit, onCancelled: () -> Unit) -> Unit = { _, cancelled -> cancelled() },
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -141,6 +142,7 @@ fun LockScreen(
     var pinBufferLen by remember { mutableIntStateOf(0) }
     var passphraseInput by remember { mutableStateOf("") }
     var setupFirstChars by remember { mutableStateOf<CharArray?>(null) }
+    var pendingCredentialRetryChars by remember { mutableStateOf<CharArray?>(null) }
     var isConfirmingSetup by remember { mutableStateOf(false) }
 
     DisposableEffect(Unit) {
@@ -148,6 +150,8 @@ fun LockScreen(
             SecureMemory.wipe(pinBuffer)
             setupFirstChars?.let { SecureMemory.wipe(it) }
             setupFirstChars = null
+            pendingCredentialRetryChars?.let { SecureMemory.wipe(it) }
+            pendingCredentialRetryChars = null
         }
     }
     var hasError by remember { mutableStateOf(false) }
@@ -155,6 +159,7 @@ fun LockScreen(
     var isProcessing by remember { mutableStateOf(false) }
     var isUnlocking by remember { mutableStateOf(false) }
     var isVaultKeyLost by remember { mutableStateOf(false) }
+    var isDeviceSecretKeyLost by remember { mutableStateOf(false) }
     var showRestoreBackup by remember { mutableStateOf(false) }
 
     // Live lockout timer
@@ -259,10 +264,7 @@ fun LockScreen(
                 } else {
                     val firstChars = setupFirstChars
                     if (firstChars != null && pinChars.contentEquals(firstChars)) {
-                        SecureMemory.wipe(firstChars)
-                        setupFirstChars = null
-
-                        // Initialize primary and decoy vaults bound to Keystore hardware device secret (S-01 + S-13)
+                        // Initialize primary and decoy vaults bound to Keystore hardware device secret (S-01 + S-13 + D1)
                         val unlockRes = try {
                             withContext(Dispatchers.IO) {
                                 val deviceSecret = app.resolveDeviceSecret()
@@ -286,13 +288,44 @@ fun LockScreen(
                                     SecureMemory.wipe(deviceSecret)
                                 }
                             }
-                        } catch (e: KeystoreManager.VaultKeyLostException) {
+                        } catch (_: KeystoreManager.DeviceCredentialRequiredException) {
+                            pendingCredentialRetryChars?.let { SecureMemory.wipe(it) }
+                            val retryCopy = pinChars.clone()
+                            pendingCredentialRetryChars = retryCopy
                             SecureMemory.wipe(pinChars)
+                            isProcessing = false
+                            onDeviceCredentialRequest(
+                                {
+                                    val saved = pendingCredentialRetryChars
+                                    pendingCredentialRetryChars = null
+                                    if (saved != null) processAttempt(saved)
+                                },
+                                {
+                                    pendingCredentialRetryChars?.let { SecureMemory.wipe(it) }
+                                    pendingCredentialRetryChars = null
+                                    triggerError("Device lock confirmation is required to set up hardware protection.")
+                                }
+                            )
+                            return@launch
+                        } catch (e: KeystoreManager.DeviceLockScreenNotSetException) {
+                            SecureMemory.wipe(firstChars)
+                            setupFirstChars = null
+                            SecureMemory.wipe(pinChars)
+                            triggerError(e.message ?: "Enable an OS screen lock (PIN/pattern/password) in Android Settings.")
+                            isConfirmingSetup = false
+                            return@launch
+                        } catch (e: KeystoreManager.VaultKeyLostException) {
+                            SecureMemory.wipe(firstChars)
+                            setupFirstChars = null
+                            SecureMemory.wipe(pinChars)
+                            isDeviceSecretKeyLost = true
                             isVaultKeyLost = true
                             isProcessing = false
                             return@launch
                         }
 
+                        SecureMemory.wipe(firstChars)
+                        setupFirstChars = null
                         SecureMemory.wipe(pinChars)
                         SecureMemory.wipe(pinBuffer)
                         pinBufferLen = 0
@@ -351,11 +384,31 @@ fun LockScreen(
                             SecureMemory.wipe(deviceSecret)
                         }
                     }
+                } catch (_: KeystoreManager.DeviceCredentialRequiredException) {
+                    pendingCredentialRetryChars?.let { SecureMemory.wipe(it) }
+                    val retryCopy = pinChars.clone()
+                    pendingCredentialRetryChars = retryCopy
+                    SecureMemory.wipe(pinChars)
+                    isProcessing = false
+                    onDeviceCredentialRequest(
+                        {
+                            val saved = pendingCredentialRetryChars
+                            pendingCredentialRetryChars = null
+                            if (saved != null) processAttempt(saved)
+                        },
+                        {
+                            pendingCredentialRetryChars?.let { SecureMemory.wipe(it) }
+                            pendingCredentialRetryChars = null
+                            triggerError("Confirm your device screen lock to unlock Obscura.")
+                        }
+                    )
+                    return@launch
                 } catch (_: KeystoreManager.VaultKeyLostException) {
                     SecureMemory.wipe(pinChars)
                     SecureMemory.wipe(pinBuffer)
                     pinBufferLen = 0
                     passphraseInput = ""
+                    isDeviceSecretKeyLost = true
                     isVaultKeyLost = true
                     isProcessing = false
                     return@launch
@@ -454,10 +507,15 @@ fun LockScreen(
                 title = activeAlias.lockedOutTitle
             )
         } else if (isVaultKeyLost) {
-            // Vault-key-lost state per P1-10
+            // Vault-key-lost state per P1-10 & D1 Option 1
             VaultKeyLostView(
                 title = activeAlias.keyLostTitle,
-                body = activeAlias.keyLostBody,
+                body = if (isDeviceSecretKeyLost) {
+                    "The device lock screen was removed or changed, permanently destroying the hardware device-secret key. Restore from an encrypted backup using your recovery key."
+                } else {
+                    activeAlias.keyLostBody
+                },
+                allowPasscodeFallback = !isDeviceSecretKeyLost,
                 onEnterPasscode = {
                     isVaultKeyLost = false
                     showKeypad = true
@@ -795,6 +853,7 @@ private fun LockedOutView(
 private fun VaultKeyLostView(
     title: String,
     body: String,
+    allowPasscodeFallback: Boolean = true,
     onEnterPasscode: () -> Unit,
     onRestoreBackup: () -> Unit,
     modifier: Modifier = Modifier
@@ -838,15 +897,17 @@ private fun VaultKeyLostView(
 
         Spacer(modifier = Modifier.height(28.dp))
 
-        Button(
-            onClick = onEnterPasscode,
-            shape = RoundedCornerShape(12.dp),
-            modifier = Modifier.fillMaxWidth().height(48.dp)
-        ) {
-            Text("Enter app passcode", fontWeight = FontWeight.Medium)
-        }
+        if (allowPasscodeFallback) {
+            Button(
+                onClick = onEnterPasscode,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth().height(48.dp)
+            ) {
+                Text("Enter app passcode", fontWeight = FontWeight.Medium)
+            }
 
-        Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(12.dp))
+        }
 
         OutlinedButton(
             onClick = onRestoreBackup,

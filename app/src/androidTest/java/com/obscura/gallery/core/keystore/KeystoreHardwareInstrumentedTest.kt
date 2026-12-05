@@ -47,4 +47,19 @@ class KeystoreHardwareInstrumentedTest {
         }
         assertTrue("Expected VaultKeyLostException or IllegalStateException after key destruction", threwExpected)
     }
+
+    @Test
+    fun deviceSecretKeyRequiresCredentialAuthWhenGenerated() {
+        val manager = KeystoreManager()
+        val testAlias = "obscura_instrumented_device_secret_test"
+        manager.deleteKey(testAlias)
+        try {
+            val meta = manager.getOrCreateDeviceSecretKey(testAlias)
+            assertTrue("Device secret key must require OS credential authentication (D1 Option 1)", meta.requiresAuth)
+        } catch (_: KeystoreManager.DeviceLockScreenNotSetException) {
+            // Acceptable on an emulator/test runner with no secure lock screen enrolled
+        } finally {
+            manager.deleteKey(testAlias)
+        }
+    }
 }

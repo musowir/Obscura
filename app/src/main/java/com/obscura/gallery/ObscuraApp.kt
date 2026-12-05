@@ -2,6 +2,7 @@ package com.obscura.gallery
 
 import android.app.Activity
 import android.app.Application
+import android.app.KeyguardManager
 import android.os.Bundle
 import android.util.Base64
 import com.obscura.gallery.core.crypto.Argon2KeyDerivation
@@ -9,6 +10,7 @@ import com.obscura.gallery.core.crypto.AttemptLimiter
 import com.obscura.gallery.core.crypto.VaultContainerManager
 import com.obscura.gallery.core.keystore.KeystoreManager
 import com.obscura.gallery.core.session.VaultSessionManager
+import com.obscura.gallery.crypto.SecureMemory
 import com.obscura.gallery.data.repository.VaultPreferences
 import com.obscura.gallery.data.repository.VaultRepository
 import com.obscura.gallery.workers.ImportBatchRegistry
@@ -39,17 +41,50 @@ class ObscuraApp : Application(), Application.ActivityLifecycleCallbacks {
         AttemptLimiter(File(noBackupFilesDir, "limiter.state"), hmacKey)
     }
 
+    fun isDeviceLockScreenSecure(): Boolean {
+        val km = getSystemService(KeyguardManager::class.java)
+        return km?.isDeviceSecure == true
+    }
+
     fun resolveDeviceSecret(): ByteArray {
+        val isDeviceSecure = isDeviceLockScreenSecure()
         val wrapped = preferences.wrappedDeviceSecret?.let { Base64.decode(it, Base64.NO_WRAP) }
         val iv = preferences.deviceSecretIv?.let { Base64.decode(it, Base64.NO_WRAP) }
-        return keystoreManager.unwrapOrCreateDeviceSecret(
+        val activeAlias = preferences.deviceSecretKeyAlias
+            ?: if (wrapped != null && iv != null) {
+                KeystoreManager.DEFAULT_DEVICE_SECRET_ALIAS
+            } else {
+                KeystoreManager.DEFAULT_DEVICE_SECRET_ALIAS_V3
+            }
+
+        val secret = keystoreManager.unwrapOrCreateDeviceSecret(
             wrappedBytes = wrapped,
             ivBytes = iv,
             onPersistNewWrapped = { created ->
                 preferences.wrappedDeviceSecret = Base64.encodeToString(created.ciphertext, Base64.NO_WRAP)
                 preferences.deviceSecretIv = Base64.encodeToString(created.iv, Base64.NO_WRAP)
-            }
+                preferences.deviceSecretKeyAlias = KeystoreManager.DEFAULT_DEVICE_SECRET_ALIAS_V3
+            },
+            alias = activeAlias,
+            isDeviceSecure = isDeviceSecure
         )
+
+        if (activeAlias != KeystoreManager.DEFAULT_DEVICE_SECRET_ALIAS_V3) {
+            try {
+                val rewrapped = keystoreManager.wrapDeviceSecretWithAlias(
+                    secret = secret,
+                    alias = KeystoreManager.DEFAULT_DEVICE_SECRET_ALIAS_V3
+                )
+                preferences.wrappedDeviceSecret = Base64.encodeToString(rewrapped.ciphertext, Base64.NO_WRAP)
+                preferences.deviceSecretIv = Base64.encodeToString(rewrapped.iv, Base64.NO_WRAP)
+                preferences.deviceSecretKeyAlias = KeystoreManager.DEFAULT_DEVICE_SECRET_ALIAS_V3
+                keystoreManager.deleteKey(activeAlias)
+            } catch (e: KeystoreManager.DeviceCredentialRequiredException) {
+                SecureMemory.wipe(secret)
+                throw e
+            }
+        }
+        return secret
     }
 
     fun resolveArgon2Params(): Argon2KeyDerivation.Argon2Params {

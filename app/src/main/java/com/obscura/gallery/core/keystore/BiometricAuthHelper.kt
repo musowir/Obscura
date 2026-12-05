@@ -1,11 +1,14 @@
 package com.obscura.gallery.core.keystore
 
+import android.os.Build
 import android.util.Base64
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
 import com.obscura.gallery.ObscuraApp
+import com.obscura.gallery.core.session.ExemptionType
+import com.obscura.gallery.core.session.VaultSessionManager
 import com.obscura.gallery.crypto.SecureMemory
 import com.obscura.gallery.data.model.VaultSession
 import com.obscura.gallery.util.DebugLogger
@@ -190,5 +193,60 @@ object BiometricAuthHelper {
             .build()
 
         prompt.authenticate(promptInfo, cryptoObject)
+    }
+
+    /**
+     * Authorizes the timed OS credential window ([KeystoreManager.DEVICE_SECRET_AUTH_WINDOW_SECONDS])
+     * required to unwrap the device-secret Keystore key under D1 Option 1.
+     */
+    fun launchDeviceCredentialPrompt(
+        activity: FragmentActivity,
+        onAuthorized: () -> Unit,
+        onCancelled: () -> Unit = {}
+    ) {
+        val authenticators = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.DEVICE_CREDENTIAL
+        } else {
+            BiometricManager.Authenticators.DEVICE_CREDENTIAL
+        }
+        val bioManager = BiometricManager.from(activity)
+        if (bioManager.canAuthenticate(authenticators) != BiometricManager.BIOMETRIC_SUCCESS) {
+            onCancelled()
+            return
+        }
+
+        val exemptionToken = if (VaultSessionManager.isUnlocked.value) {
+            VaultSessionManager.acquireExemption(ExemptionType.DEVICE_CREDENTIAL)
+        } else {
+            null
+        }
+        val executor: Executor = ContextCompat.getMainExecutor(activity)
+        val prompt = BiometricPrompt(
+            activity,
+            executor,
+            object : BiometricPrompt.AuthenticationCallback() {
+                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                    super.onAuthenticationSucceeded(result)
+                    exemptionToken?.let { VaultSessionManager.releaseExemption(it) }
+                    onAuthorized()
+                }
+
+                override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                    super.onAuthenticationError(errorCode, errString)
+                    exemptionToken?.let { VaultSessionManager.releaseExemption(it) }
+                    onCancelled()
+                }
+            }
+        )
+
+        val preferences = (activity.application as ObscuraApp).preferences
+        val activeAlias = LauncherAliasManager.fromId(preferences.discreetAlias)
+        val promptInfo = BiometricPrompt.PromptInfo.Builder()
+            .setTitle(activeAlias.unlockTitle)
+            .setSubtitle("Confirm your device screen lock to authorize the hardware vault key")
+            .setAllowedAuthenticators(authenticators)
+            .build()
+
+        prompt.authenticate(promptInfo)
     }
 }

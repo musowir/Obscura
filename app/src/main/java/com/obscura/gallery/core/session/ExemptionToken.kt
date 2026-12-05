@@ -6,7 +6,8 @@ package com.obscura.gallery.core.session
  */
 enum class ExemptionType {
     SYSTEM_PICKER,
-    CAMERA
+    CAMERA,
+    DEVICE_CREDENTIAL
 }
 
 /**

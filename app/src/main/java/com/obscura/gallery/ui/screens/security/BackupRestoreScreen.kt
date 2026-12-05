@@ -77,11 +77,14 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.fragment.app.FragmentActivity
 import com.obscura.gallery.ObscuraApp
 import com.obscura.gallery.R
 import com.obscura.gallery.core.crypto.Argon2KeyDerivation
 import com.obscura.gallery.core.crypto.PasscodePolicy
 import com.obscura.gallery.core.crypto.VaultBackupManager
+import com.obscura.gallery.core.keystore.BiometricAuthHelper
+import com.obscura.gallery.core.keystore.KeystoreManager
 import com.obscura.gallery.crypto.SecureMemory
 import com.obscura.gallery.data.model.VaultSession
 import com.obscura.gallery.ui.components.ApertureSpinner
@@ -448,66 +451,82 @@ fun BackupRestoreScreen(
                                 restoreError = "Select a backup file first."
                                 return@Button
                             }
-                            val pinChars = restoreNewPasscode.toCharArray()
-                            val policy = PasscodePolicy.validate(pinChars)
-                            if (!policy.isValid) {
-                                SecureMemory.wipe(pinChars)
-                                restoreError = policy.reason ?: "Choose a stronger passcode."
-                                return@Button
-                            }
+                            fun runRestore() {
+                                val pinChars = restoreNewPasscode.toCharArray()
+                                val policy = PasscodePolicy.validate(pinChars)
+                                if (!policy.isValid) {
+                                    SecureMemory.wipe(pinChars)
+                                    restoreError = policy.reason ?: "Choose a stronger passcode."
+                                    return
+                                }
 
-                            scope.launch {
-                                isRestoring = true
-                                restoreError = null
-                                try {
-                                    val restoredVmk = withContext(Dispatchers.IO) {
-                                        val primaryDir = app.containerManager.getVaultDir(isPrimary = true)
-                                        val inputStream = context.contentResolver.openInputStream(uri)
-                                            ?: throw IllegalStateException("Cannot read selected backup file")
-                                        val deviceSecret = app.resolveDeviceSecret()
-                                        val calibratedParams = app.resolveArgon2Params()
-                                        try {
-                                            val vmk = inputStream.use { ins ->
-                                                VaultBackupManager.restoreEncryptedBackup(
-                                                    backupIn = ins,
-                                                    recoveryKeyFormatted = restoreKeyInput,
-                                                    targetVaultDir = primaryDir,
-                                                    newPasscode = pinChars,
-                                                    keystoreSecret = deviceSecret,
-                                                    params = calibratedParams
-                                                )
-                                            }
-                                            // Ensure decoy container exists too so disk layout stays indistinguishable
-                                            if (!app.containerManager.isInitialized()) {
-                                                val randomDecoy = ByteArray(16).apply { SecureRandom().nextBytes(this) }
-                                                    .joinToString("") { "%02x".format(it) }.toCharArray()
-                                                try {
-                                                    app.containerManager.configureDecoyPasscode(
-                                                        newDecoyPasscode = randomDecoy,
+                                scope.launch {
+                                    isRestoring = true
+                                    restoreError = null
+                                    try {
+                                        val restoredVmk = withContext(Dispatchers.IO) {
+                                            val primaryDir = app.containerManager.getVaultDir(isPrimary = true)
+                                            val inputStream = context.contentResolver.openInputStream(uri)
+                                                ?: throw IllegalStateException("Cannot read selected backup file")
+                                            val deviceSecret = app.resolveDeviceSecret()
+                                            val calibratedParams = app.resolveArgon2Params()
+                                            try {
+                                                val vmk = inputStream.use { ins ->
+                                                    VaultBackupManager.restoreEncryptedBackup(
+                                                        backupIn = ins,
+                                                        recoveryKeyFormatted = restoreKeyInput,
+                                                        targetVaultDir = primaryDir,
+                                                        newPasscode = pinChars,
                                                         keystoreSecret = deviceSecret,
                                                         params = calibratedParams
                                                     )
-                                                } finally {
-                                                    SecureMemory.wipe(randomDecoy)
                                                 }
+                                                // Ensure decoy container exists too so disk layout stays indistinguishable
+                                                if (!app.containerManager.isInitialized()) {
+                                                    val randomDecoy = ByteArray(16).apply { SecureRandom().nextBytes(this) }
+                                                        .joinToString("") { "%02x".format(it) }.toCharArray()
+                                                    try {
+                                                        app.containerManager.configureDecoyPasscode(
+                                                            newDecoyPasscode = randomDecoy,
+                                                            keystoreSecret = deviceSecret,
+                                                            params = calibratedParams
+                                                        )
+                                                    } finally {
+                                                        SecureMemory.wipe(randomDecoy)
+                                                    }
+                                                }
+                                                vmk
+                                            } finally {
+                                                SecureMemory.wipe(deviceSecret)
                                             }
-                                            vmk
-                                        } finally {
-                                            SecureMemory.wipe(deviceSecret)
                                         }
+                                        VaultSession.unlock(restoredVmk, isDecoy = false)
+                                        app.repository.loadCatalog(isDecoy = false)
+                                        restoreKeyInput = ""
+                                        restoreNewPasscode = ""
+                                        onRestoredAndUnlocked()
+                                    } catch (_: KeystoreManager.DeviceCredentialRequiredException) {
+                                        val act = context as? FragmentActivity
+                                        if (act != null) {
+                                            BiometricAuthHelper.launchDeviceCredentialPrompt(
+                                                activity = act,
+                                                onAuthorized = { runRestore() },
+                                                onCancelled = {
+                                                    restoreError = "Confirm your device screen lock to bind the restored hardware key."
+                                                }
+                                            )
+                                        } else {
+                                            restoreError = "Confirm your device screen lock to bind the restored hardware key."
+                                        }
+                                    } catch (t: Throwable) {
+                                        restoreError = t.message ?: "Could not verify backup or recovery key."
+                                    } finally {
+                                        SecureMemory.wipe(pinChars)
+                                        isRestoring = false
                                     }
-                                    VaultSession.unlock(restoredVmk, isDecoy = false)
-                                    app.repository.loadCatalog(isDecoy = false)
-                                    restoreKeyInput = ""
-                                    restoreNewPasscode = ""
-                                    onRestoredAndUnlocked()
-                                } catch (t: Throwable) {
-                                    restoreError = t.message ?: "Could not verify backup or recovery key."
-                                } finally {
-                                    SecureMemory.wipe(pinChars)
-                                    isRestoring = false
                                 }
                             }
+                            runRestore()
                         },
                         enabled = !isRestoring,
                         modifier = Modifier.fillMaxWidth()

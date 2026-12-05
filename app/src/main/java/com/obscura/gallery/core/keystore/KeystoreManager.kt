@@ -6,6 +6,7 @@ import android.security.keystore.KeyInfo
 import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
 import android.security.keystore.StrongBoxUnavailableException
+import android.security.keystore.UserNotAuthenticatedException
 import androidx.biometric.BiometricPrompt
 import java.security.KeyFactory
 import java.security.KeyStore
@@ -31,11 +32,50 @@ class KeystoreManager(
         const val ANDROID_KEYSTORE = "AndroidKeyStore"
         const val DEFAULT_BIOMETRIC_KEY_ALIAS = "obscura_vault_biometric_key_v2"
         const val DEFAULT_DEVICE_SECRET_ALIAS = "obscura_device_secret_key_v2"
+        const val DEFAULT_DEVICE_SECRET_ALIAS_V3 = "obscura_device_secret_key_v3"
+        const val DEVICE_SECRET_AUTH_WINDOW_SECONDS = 30
         const val GCM_TAG_LENGTH_BITS = 128
         const val AES_GCM_TRANSFORMATION = "AES/GCM/NoPadding"
         private const val DEVICE_SECRET_BYTES = 32
         private const val BIOMETRIC_ROLE_PRIMARY: Byte = 0x01
+
+        /**
+         * Returns the platform authentication policy for the credential-bound device secret key (D1 Option 1).
+         */
+        @JvmStatic
+        fun deviceSecretAuthPolicy(apiLevel: Int = Build.VERSION.SDK_INT): DeviceSecretAuthPolicy {
+            return if (apiLevel >= Build.VERSION_CODES.R) {
+                DeviceSecretAuthPolicy(
+                    requireUserAuth = true,
+                    timeoutSeconds = DEVICE_SECRET_AUTH_WINDOW_SECONDS,
+                    allowDeviceCredential = true,
+                    allowBiometricStrong = true,
+                    invalidateOnBiometricEnrollment = false
+                )
+            } else {
+                DeviceSecretAuthPolicy(
+                    requireUserAuth = true,
+                    timeoutSeconds = DEVICE_SECRET_AUTH_WINDOW_SECONDS,
+                    allowDeviceCredential = true,
+                    allowBiometricStrong = false,
+                    invalidateOnBiometricEnrollment = false
+                )
+            }
+        }
     }
+
+    enum class KeyAuthMode {
+        PER_USE_BIOMETRIC,
+        TIMED_DEVICE_CREDENTIAL
+    }
+
+    data class DeviceSecretAuthPolicy(
+        val requireUserAuth: Boolean,
+        val timeoutSeconds: Int,
+        val allowDeviceCredential: Boolean,
+        val allowBiometricStrong: Boolean,
+        val invalidateOnBiometricEnrollment: Boolean
+    )
 
     /**
      * Information regarding a generated hardware key.
@@ -74,8 +114,25 @@ class KeystoreManager(
      * credential reset, or new biometric enrollment.
      */
     class VaultKeyLostException(
-        message: String = "The vault hardware biometric key has been permanently invalidated. " +
+        message: String = "The vault hardware key has been permanently invalidated. " +
                 "This occurs when device lock screen credentials are removed or modified.",
+        cause: Throwable? = null
+    ) : SecurityException(message, cause)
+
+    /**
+     * Thrown when the timed OS credential window for the device-secret key has expired
+     * and the user must confirm the OS screen lock / strong biometric before unwrapping.
+     */
+    class DeviceCredentialRequiredException(
+        message: String = "Confirm your device screen lock to access the hardware vault key.",
+        cause: Throwable? = null
+    ) : SecurityException(message, cause)
+
+    /**
+     * Thrown when the device does not have a secure lock screen configured (PIN/pattern/password).
+     */
+    class DeviceLockScreenNotSetException(
+        message: String = "Set a device screen lock (PIN, pattern, or password) in Android Settings before creating a vault.",
         cause: Throwable? = null
     ) : SecurityException(message, cause)
 
@@ -96,23 +153,23 @@ class KeystoreManager(
         // Try StrongBox first if supported on device (API 28+)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             try {
-                val key = generateKeyInternal(alias, isStrongBox = true, requireUserAuth = true)
+                val key = generateKeyInternal(alias, isStrongBox = true, authMode = KeyAuthMode.PER_USE_BIOMETRIC)
                 return inspectKey(alias, key)
-            } catch (e: Exception) {
+            } catch (_: Exception) {
                 // StrongBoxUnavailableException or ProviderException fallback
             }
         }
 
         // Fallback to standard TEE
-        val key = generateKeyInternal(alias, isStrongBox = false, requireUserAuth = true)
+        val key = generateKeyInternal(alias, isStrongBox = false, authMode = KeyAuthMode.PER_USE_BIOMETRIC)
         return inspectKey(alias, key)
     }
 
     /**
-     * Retrieves or generates a non-biometric hardware Keystore AES-256-GCM key bound to unlocked
-     * device state for protecting the persistent device secret used in passcode key slots (S-01).
+     * Retrieves or generates a credential-bound hardware Keystore AES-256-GCM key for protecting
+     * the persistent device secret used in passcode key slots (D1 Option 1).
      */
-    fun getOrCreateDeviceSecretKey(alias: String = DEFAULT_DEVICE_SECRET_ALIAS): KeyMetadata {
+    fun getOrCreateDeviceSecretKey(alias: String = DEFAULT_DEVICE_SECRET_ALIAS_V3): KeyMetadata {
         if (keyStore.containsAlias(alias)) {
             val key = getSecretKey(alias)
             return inspectKey(alias, key)
@@ -120,21 +177,34 @@ class KeystoreManager(
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             try {
-                val key = generateKeyInternal(alias, isStrongBox = true, requireUserAuth = false)
+                val key = generateKeyInternal(alias, isStrongBox = true, authMode = KeyAuthMode.TIMED_DEVICE_CREDENTIAL)
                 return inspectKey(alias, key)
-            } catch (_: Exception) {
+            } catch (_: StrongBoxUnavailableException) {
                 // Fallback to standard TEE
+            } catch (e: Exception) {
+                val msg = e.message.orEmpty()
+                if (msg.contains("lock screen", ignoreCase = true) || msg.contains("Secure lock screen", ignoreCase = true)) {
+                    throw DeviceLockScreenNotSetException(cause = e)
+                }
             }
         }
 
-        val key = generateKeyInternal(alias, isStrongBox = false, requireUserAuth = false)
+        val key = try {
+            generateKeyInternal(alias, isStrongBox = false, authMode = KeyAuthMode.TIMED_DEVICE_CREDENTIAL)
+        } catch (e: Exception) {
+            val msg = e.message.orEmpty()
+            if (msg.contains("lock screen", ignoreCase = true) || msg.contains("Secure lock screen", ignoreCase = true)) {
+                throw DeviceLockScreenNotSetException(cause = e)
+            }
+            throw e
+        }
         return inspectKey(alias, key)
     }
 
     private fun generateKeyInternal(
         alias: String,
         isStrongBox: Boolean,
-        requireUserAuth: Boolean = true
+        authMode: KeyAuthMode = KeyAuthMode.PER_USE_BIOMETRIC
     ): SecretKey {
         val keyGenerator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, keyStoreProvider)
         val specBuilder = KeyGenParameterSpec.Builder(
@@ -144,25 +214,37 @@ class KeystoreManager(
             .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
             .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
             .setKeySize(256)
-            .setUserAuthenticationRequired(requireUserAuth)
+            .setUserAuthenticationRequired(true)
 
-        if (requireUserAuth) {
-            // Per-use authentication (timeout 0)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                // Note: DEVICE_CREDENTIAL cannot be combined with CryptoObject for cipher operations
-                // on many Android devices without throwing InvalidAlgorithmParameterException,
-                // so we enforce strong biometrics here and use the app-level passcode as fallback factor.
-                specBuilder.setUserAuthenticationParameters(
-                    0,
-                    KeyProperties.AUTH_BIOMETRIC_STRONG
-                )
-            } else {
-                @Suppress("DEPRECATION")
-                specBuilder.setUserAuthenticationValidityDurationSeconds(-1)
+        when (authMode) {
+            KeyAuthMode.PER_USE_BIOMETRIC -> {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    specBuilder.setUserAuthenticationParameters(
+                        0,
+                        KeyProperties.AUTH_BIOMETRIC_STRONG
+                    )
+                } else {
+                    @Suppress("DEPRECATION")
+                    specBuilder.setUserAuthenticationValidityDurationSeconds(-1)
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                    specBuilder.setInvalidatedByBiometricEnrollment(true)
+                }
             }
-
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                specBuilder.setInvalidatedByBiometricEnrollment(true)
+            KeyAuthMode.TIMED_DEVICE_CREDENTIAL -> {
+                val policy = deviceSecretAuthPolicy(Build.VERSION.SDK_INT)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    specBuilder.setUserAuthenticationParameters(
+                        policy.timeoutSeconds,
+                        KeyProperties.AUTH_DEVICE_CREDENTIAL or KeyProperties.AUTH_BIOMETRIC_STRONG
+                    )
+                } else {
+                    @Suppress("DEPRECATION")
+                    specBuilder.setUserAuthenticationValidityDurationSeconds(policy.timeoutSeconds)
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                    specBuilder.setInvalidatedByBiometricEnrollment(policy.invalidateOnBiometricEnrollment)
+                }
             }
         }
 
@@ -324,20 +406,32 @@ class KeystoreManager(
 
     /**
      * Retrieves or provisions a hardware-wrapped 256-bit device secret so passcode slots
-     * remain bound to this device's Keystore (S-01).
+     * remain bound to this device's Keystore and OS screen lock credential (S-01, D1 Option 1).
      */
     fun unwrapOrCreateDeviceSecret(
         wrappedBytes: ByteArray?,
         ivBytes: ByteArray?,
         onPersistNewWrapped: (WrappedKeystoreSecret) -> Unit,
-        alias: String = DEFAULT_DEVICE_SECRET_ALIAS
+        alias: String = DEFAULT_DEVICE_SECRET_ALIAS_V3,
+        isDeviceSecure: Boolean = true
     ): ByteArray {
-        if (wrappedBytes != null && ivBytes != null && wrappedBytes.isNotEmpty() && ivBytes.isNotEmpty()) {
+        val hasExisting = wrappedBytes != null && ivBytes != null && wrappedBytes.isNotEmpty() && ivBytes.isNotEmpty()
+        if (!isDeviceSecure) {
+            if (hasExisting) {
+                throw VaultKeyLostException("Device lock screen was removed, permanently invalidating the hardware vault key.")
+            } else {
+                throw DeviceLockScreenNotSetException()
+            }
+        }
+
+        if (hasExisting) {
             return try {
                 val key = getSecretKey(alias)
                 val cipher = Cipher.getInstance(AES_GCM_TRANSFORMATION)
-                cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(GCM_TAG_LENGTH_BITS, ivBytes))
-                cipher.doFinal(wrappedBytes)
+                cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(GCM_TAG_LENGTH_BITS, ivBytes!!))
+                cipher.doFinal(wrappedBytes!!)
+            } catch (e: UserNotAuthenticatedException) {
+                throw DeviceCredentialRequiredException(cause = e)
             } catch (e: KeyPermanentlyInvalidatedException) {
                 throw VaultKeyLostException("Device hardware key invalidated", e)
             } catch (e: UnrecoverableKeyException) {
@@ -351,17 +445,36 @@ class KeystoreManager(
         val secret = ByteArray(DEVICE_SECRET_BYTES)
         java.security.SecureRandom().nextBytes(secret)
         return try {
-            val key = getSecretKey(alias)
-            val cipher = Cipher.getInstance(AES_GCM_TRANSFORMATION)
-            cipher.init(Cipher.ENCRYPT_MODE, key)
-            val wrapped = WrappedKeystoreSecret(
-                iv = cipher.iv,
-                ciphertext = cipher.doFinal(secret)
-            )
+            val wrapped = wrapDeviceSecretWithAlias(secret, alias)
             onPersistNewWrapped(wrapped)
             secret.clone()
         } finally {
             Arrays.fill(secret, 0.toByte())
+        }
+    }
+
+    /**
+     * Wraps an existing device secret under a credential-bound hardware key (used when migrating legacy aliases).
+     */
+    fun wrapDeviceSecretWithAlias(
+        secret: ByteArray,
+        alias: String = DEFAULT_DEVICE_SECRET_ALIAS_V3
+    ): WrappedKeystoreSecret {
+        getOrCreateDeviceSecretKey(alias)
+        return try {
+            val key = getSecretKey(alias)
+            val cipher = Cipher.getInstance(AES_GCM_TRANSFORMATION)
+            cipher.init(Cipher.ENCRYPT_MODE, key)
+            WrappedKeystoreSecret(
+                iv = cipher.iv,
+                ciphertext = cipher.doFinal(secret)
+            )
+        } catch (e: UserNotAuthenticatedException) {
+            throw DeviceCredentialRequiredException(cause = e)
+        } catch (e: KeyPermanentlyInvalidatedException) {
+            throw VaultKeyLostException("Device hardware key invalidated", e)
+        } catch (e: UnrecoverableKeyException) {
+            throw VaultKeyLostException("Device hardware key unrecoverable", e)
         }
     }
 

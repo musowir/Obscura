@@ -7,6 +7,7 @@ import com.obscura.gallery.ObscuraApp
 import com.obscura.gallery.core.crypto.DuplicateDetector
 import com.obscura.gallery.core.crypto.VaultContainerManager
 import com.obscura.gallery.core.keystore.KeystoreDiagnostic
+import com.obscura.gallery.core.keystore.KeystoreManager
 import com.obscura.gallery.crypto.SecureMemory
 import com.obscura.gallery.data.model.EncryptedMedia
 import com.obscura.gallery.data.model.VaultSession
@@ -149,43 +150,60 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         oldPin: String,
         newPin: String,
         isDecoySession: Boolean,
+        onCredentialRequired: (() -> Unit)? = null,
         onComplete: (Boolean) -> Unit
     ) {
         viewModelScope.launch {
             val oldChars = oldPin.toCharArray()
             val newChars = newPin.toCharArray()
-            val ok = withContext(Dispatchers.IO) {
-                val deviceSecret = app.resolveDeviceSecret()
-                val params = app.resolveArgon2Params()
-                try {
-                    app.containerManager.changePasscode(
-                        isPrimary = !isDecoySession,
-                        oldPasscode = oldChars,
-                        newPasscode = newChars,
-                        keystoreSecret = deviceSecret,
-                        params = params
-                    )
-                } finally {
-                    SecureMemory.wipe(deviceSecret)
+            try {
+                val ok = withContext(Dispatchers.IO) {
+                    val deviceSecret = app.resolveDeviceSecret()
+                    val params = app.resolveArgon2Params()
+                    try {
+                        app.containerManager.changePasscode(
+                            isPrimary = !isDecoySession,
+                            oldPasscode = oldChars,
+                            newPasscode = newChars,
+                            keystoreSecret = deviceSecret,
+                            params = params
+                        )
+                    } finally {
+                        SecureMemory.wipe(deviceSecret)
+                    }
                 }
+                _statusMessage.value = if (ok) "Passcode updated" else "Current passcode did not match"
+                onComplete(ok)
+            } catch (_: KeystoreManager.DeviceCredentialRequiredException) {
+                if (onCredentialRequired != null) {
+                    onCredentialRequired()
+                } else {
+                    _statusMessage.value = "Confirm device screen lock and retry"
+                    onComplete(false)
+                }
+            } catch (e: KeystoreManager.VaultKeyLostException) {
+                _statusMessage.value = e.message ?: "Hardware key invalidated"
+                onComplete(false)
+            } finally {
+                SecureMemory.wipe(oldChars)
+                SecureMemory.wipe(newChars)
             }
-            SecureMemory.wipe(oldChars)
-            SecureMemory.wipe(newChars)
-            _statusMessage.value = if (ok) "Passcode updated" else "Current passcode did not match"
-            onComplete(ok)
         }
     }
 
     fun configureDecoyPasscode(
         decoyPin: String,
+        onCredentialRequired: (() -> Unit)? = null,
         onComplete: (Boolean) -> Unit
     ) {
         viewModelScope.launch {
             val decoyChars = decoyPin.toCharArray()
-            val deviceSecret = withContext(Dispatchers.IO) { app.resolveDeviceSecret() }
+            var deviceSecret: ByteArray? = null
             try {
+                val secret = withContext(Dispatchers.IO) { app.resolveDeviceSecret() }
+                deviceSecret = secret
                 val collidesPrimary = withContext(Dispatchers.IO) {
-                    val res = app.containerManager.unlock(decoyChars, keystoreSecret = deviceSecret)
+                    val res = app.containerManager.unlock(decoyChars, keystoreSecret = secret)
                     res is VaultContainerManager.UnlockResult.Success && res.isPrimary
                 }
                 if (collidesPrimary) {
@@ -197,15 +215,25 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                     val params = app.resolveArgon2Params()
                     app.containerManager.configureDecoyPasscode(
                         newDecoyPasscode = decoyChars,
-                        keystoreSecret = deviceSecret,
+                        keystoreSecret = secret,
                         params = params
                     )
                 }
                 _statusMessage.value = "Decoy passcode updated"
                 onComplete(true)
+            } catch (_: KeystoreManager.DeviceCredentialRequiredException) {
+                if (onCredentialRequired != null) {
+                    onCredentialRequired()
+                } else {
+                    _statusMessage.value = "Confirm device screen lock and retry"
+                    onComplete(false)
+                }
+            } catch (e: KeystoreManager.VaultKeyLostException) {
+                _statusMessage.value = e.message ?: "Hardware key invalidated"
+                onComplete(false)
             } finally {
                 SecureMemory.wipe(decoyChars)
-                SecureMemory.wipe(deviceSecret)
+                deviceSecret?.let { SecureMemory.wipe(it) }
             }
         }
     }

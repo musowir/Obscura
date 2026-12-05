@@ -375,6 +375,13 @@ class MainActivity : FragmentActivity() {
                                                 vmkBytes = vmkCopy,
                                                 onFinished = onDone
                                             )
+                                        },
+                                        onDeviceCredentialRequest = { onAuthorized, onCancelled ->
+                                            BiometricAuthHelper.launchDeviceCredentialPrompt(
+                                                activity = this@MainActivity,
+                                                onAuthorized = onAuthorized,
+                                                onCancelled = onCancelled
+                                            )
                                         }
                                     )
                                 }

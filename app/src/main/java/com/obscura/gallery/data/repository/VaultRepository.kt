@@ -141,7 +141,9 @@ class VaultRepository(private val context: Context) {
         _recoveryRequired.value = null
 
         activeVaultDir = vaultDir
-        blobStore = BlobStore(File(vaultDir, VaultContainerManager.BLOBS_DIR_NAME))
+        blobStore = BlobStore(File(vaultDir, VaultContainerManager.BLOBS_DIR_NAME)).apply {
+            sweepStaleTempFiles()
+        }
         recoveryManager = CatalogRecoveryManager(
             dbDir = File(vaultDir, VaultContainerManager.DB_DIR_NAME),
             snapshotsDir = File(vaultDir, "snapshots")
@@ -855,43 +857,53 @@ class VaultRepository(private val context: Context) {
     }
 
     private fun persistImportedMedia(item: EncryptedMedia, thumbBitmap: Bitmap) {
+        val db = catalogDb ?: run {
+            mediaWrappedKeys.remove(item.id)
+            blobStore.cryptoErase(item.blobFileName, null)
+            throw IllegalStateException("Catalog database unavailable; rolled back blob to prevent orphan")
+        }
         val wrappedBytes = mediaWrappedKeys[item.id] ?: item.wrappedFileKeyBase64?.let {
             try { Base64.decode(it, Base64.NO_WRAP) } catch (_: Exception) { null }
         }
+        val thumbBaos = ByteArrayOutputStream()
+        thumbBitmap.compress(Bitmap.CompressFormat.JPEG, 82, thumbBaos)
+        val thumbBytes = thumbBaos.toByteArray()
         try {
-            catalogDb?.insertMedia(
-                MediaRecord(
-                    id = item.id,
-                    blobId = item.blobFileName,
-                    type = if (item.isVideo) "VIDEO" else "IMAGE",
-                    mime = item.mimeType,
-                    width = item.width,
-                    height = item.height,
-                    durationMs = item.durationMs,
-                    takenAt = item.originalDate,
-                    addedAt = item.dateAdded,
-                    sizeBytes = item.sizeBytes,
-                    isFavorite = item.isFavorite,
-                    deletedAt = item.deletedAt,
-                    tags = EncryptedMedia.serializeTags(item.tags),
-                    notes = item.notes,
-                    wrappedFileKey = wrappedBytes
+            db.insertMediaTransaction {
+                db.insertMedia(
+                    MediaRecord(
+                        id = item.id,
+                        blobId = item.blobFileName,
+                        type = if (item.isVideo) "VIDEO" else "IMAGE",
+                        mime = item.mimeType,
+                        width = item.width,
+                        height = item.height,
+                        durationMs = item.durationMs,
+                        takenAt = item.originalDate,
+                        addedAt = item.dateAdded,
+                        sizeBytes = item.sizeBytes,
+                        isFavorite = item.isFavorite,
+                        deletedAt = item.deletedAt,
+                        tags = EncryptedMedia.serializeTags(item.tags),
+                        notes = item.notes,
+                        wrappedFileKey = wrappedBytes
+                    )
                 )
-            )
 
-            if (item.albumId != EncryptedMedia.DEFAULT_ALBUM_ID && item.albumId != EncryptedMedia.TRASH_ALBUM_ID) {
-                catalogDb?.addMediaToAlbum(item.albumId, item.id, item.dateAdded)
+                if (item.albumId != EncryptedMedia.DEFAULT_ALBUM_ID && item.albumId != EncryptedMedia.TRASH_ALBUM_ID) {
+                    db.addMediaToAlbum(item.albumId, item.id, item.dateAdded)
+                }
+
+                db.insertThumbnail(
+                    ThumbnailRecord(item.id, thumbBytes, "image/jpeg")
+                )
             }
-
-            try {
-                val thumbBaos = ByteArrayOutputStream()
-                thumbBitmap.compress(Bitmap.CompressFormat.JPEG, 82, thumbBaos)
-                catalogDb?.insertThumbnail(
-                    ThumbnailRecord(item.id, thumbBaos.toByteArray(), "image/jpeg")
-                )
-            } catch (_: Exception) {}
         } catch (e: Exception) {
-            DebugLogger.e("VaultRepo", "Failed to insert media into catalogDb", e)
+            mediaWrappedKeys.remove(item.id)
+            blobStore.cryptoErase(item.blobFileName, null)
+            thumbnailCache.remove(item.id)
+            DebugLogger.e("VaultRepo", "Rolled back blob after atomic catalog failure for ${item.id}", e)
+            throw e
         }
 
         _mediaList.value = listOf(item) + _mediaList.value

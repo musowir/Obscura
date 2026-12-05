@@ -16,6 +16,7 @@ import com.obscura.gallery.data.repository.VaultPreferences
 import com.obscura.gallery.data.repository.VaultRepository
 import com.obscura.gallery.util.DebugLogger
 import com.obscura.gallery.workers.ImportBatchRegistry
+import com.obscura.gallery.workers.ImportProgressStateCodec
 import com.obscura.gallery.workers.MediaImportWorker
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -86,6 +87,24 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
 
     private val _urisPendingDeletion = MutableStateFlow<List<Uri>?>(null)
     val urisPendingDeletion: StateFlow<List<Uri>?> = _urisPendingDeletion.asStateFlow()
+
+    init {
+        consumeInterruptedImportNotice()
+    }
+
+    fun consumeInterruptedImportNotice() {
+        val pendingNotice = preferences.interruptedImportNotice
+        if (!pendingNotice.isNullOrBlank()) {
+            preferences.interruptedImportNotice = null
+            _importMessage.value = pendingNotice
+        } else {
+            val staleBatch = ImportProgressStateCodec.decode(preferences.activeImportBatchState)
+            if (staleBatch != null && !_isImporting.value) {
+                preferences.activeImportBatchState = null
+                _importMessage.value = ImportProgressStateCodec.formatInterruptedMessage(staleBatch.second, staleBatch.third)
+            }
+        }
+    }
 
     fun clearUrisPendingDeletion() {
         _urisPendingDeletion.value = null
@@ -223,8 +242,22 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
                 _isImporting.value = false
                 _importProgress.value = null
                 VaultSession.isPickerActive = false
+                val pendingNotice = preferences.interruptedImportNotice
+                if (!pendingNotice.isNullOrBlank()) {
+                    preferences.interruptedImportNotice = null
+                }
                 val outcome = ImportBatchRegistry.takeOutcome(batchId)
-                if (outcome != null && outcome.importedCount > 0) {
+                if (outcome != null && outcome.wasInterrupted) {
+                    _importMessage.value = ImportProgressStateCodec.formatInterruptedMessage(
+                        outcome.importedCount,
+                        outcome.totalCount
+                    )
+                    if (preferences.isMoveModeEnabled && outcome.importedUris.isNotEmpty()) {
+                        _urisPendingDeletion.value = outcome.importedUris
+                    }
+                } else if (!pendingNotice.isNullOrBlank()) {
+                    _importMessage.value = pendingNotice
+                } else if (outcome != null && outcome.importedCount > 0) {
                     val errSuffix = if (outcome.errorCount > 0) ", ${outcome.errorCount} failed" else ""
                     _importMessage.value =
                         "Moved ${outcome.importedCount} item${if (outcome.importedCount == 1) "" else "s"} to Obscura$errSuffix"

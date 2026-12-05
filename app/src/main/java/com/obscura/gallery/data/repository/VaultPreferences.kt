@@ -52,6 +52,8 @@ class VaultPreferences(context: Context) {
         private const val KEY_ARGON2_ITERATIONS = "argon2_calibrated_iters"
         private const val KEY_ARGON2_MEM_KIB = "argon2_calibrated_mem_kib"
         private const val KEY_PANIC_SHAKE = "panic_shake_lock_enabled"
+        private const val KEY_ACTIVE_IMPORT_STATE = "active_import_batch_state"
+        private const val KEY_INTERRUPTED_IMPORT_NOTICE = "interrupted_import_notice"
     }
 
     private val _themeModeFlow = MutableStateFlow(readThemeMode())
@@ -202,4 +204,12 @@ class VaultPreferences(context: Context) {
             prefs.edit().putBoolean(KEY_PANIC_SHAKE, value).apply()
             _panicShakeFlow.value = value
         }
+
+    var activeImportBatchState: String?
+        get() = prefs.getString(KEY_ACTIVE_IMPORT_STATE, null)
+        set(value) = prefs.edit().putString(KEY_ACTIVE_IMPORT_STATE, value).apply()
+
+    var interruptedImportNotice: String?
+        get() = prefs.getString(KEY_INTERRUPTED_IMPORT_NOTICE, null)
+        set(value) = prefs.edit().putString(KEY_INTERRUPTED_IMPORT_NOTICE, value).apply()
 }

@@ -25,7 +25,9 @@ object LauncherAliasManager {
         val setupSubtitle: String,
         val lockedOutTitle: String,
         val keyLostTitle: String,
-        val keyLostBody: String
+        val keyLostBody: String,
+        val notificationTitle: String,
+        val notificationBody: String
     ) {
         DEFAULT(
             id = "DEFAULT",
@@ -42,7 +44,9 @@ object LauncherAliasManager {
             setupSubtitle = "At least 6 characters. Sequence repeats are rejected.",
             lockedOutTitle = "Temporarily locked",
             keyLostTitle = "Vault key destroyed",
-            keyLostBody = "The device lock screen was modified or removed, which permanently destroyed the hardware encryption key in Keystore. Unlock with your app passcode or restore from a recovery backup."
+            keyLostBody = "The device lock screen was modified or removed, which permanently destroyed the hardware encryption key in Keystore. Unlock with your app passcode or restore from a recovery backup.",
+            notificationTitle = "Obscura Sync",
+            notificationBody = "Processing local items"
         ),
         UTILITY(
             id = "UTILITY",
@@ -59,7 +63,9 @@ object LauncherAliasManager {
             setupSubtitle = "At least 6 characters. Sequence repeats are rejected.",
             lockedOutTitle = "Access paused",
             keyLostTitle = "Security key reset",
-            keyLostBody = "Device lock screen changes invalidated stored hardware credentials. Enter your workspace PIN or restore from a recovery archive."
+            keyLostBody = "Device lock screen changes invalidated stored hardware credentials. Enter your workspace PIN or restore from a recovery archive.",
+            notificationTitle = "System Tools",
+            notificationBody = "Processing task queue"
         ),
         STORAGE(
             id = "STORAGE",
@@ -76,7 +82,9 @@ object LauncherAliasManager {
             setupSubtitle = "At least 6 characters. Sequence repeats are rejected.",
             lockedOutTitle = "Access paused",
             keyLostTitle = "Storage key reset",
-            keyLostBody = "Device lock screen changes invalidated stored hardware credentials. Enter your access PIN or restore from a recovery archive."
+            keyLostBody = "Device lock screen changes invalidated stored hardware credentials. Enter your access PIN or restore from a recovery archive.",
+            notificationTitle = "Local Cache",
+            notificationBody = "Updating cached files"
         )
     }
 

@@ -40,4 +40,18 @@ class ImportBatchRegistryTest {
         assertEquals("Stream read error", outcome?.firstError)
         assertNull(ImportBatchRegistry.takeOutcome(batchId))
     }
+
+    @Test
+    fun progressCodecFormatsAndDecodesInterruptedBatchWithoutPersistingUris() {
+        val encoded = ImportProgressStateCodec.encode("batch-500", 142, 500)
+        val decoded = ImportProgressStateCodec.decode(encoded)
+        assertNotNull(decoded)
+        assertEquals("batch-500", decoded!!.first)
+        assertEquals(142, decoded.second)
+        assertEquals(500, decoded.third)
+
+        val msg = ImportProgressStateCodec.formatInterruptedMessage(decoded.second, decoded.third)
+        assertEquals("142 of 500 imported, reselect the remaining", msg)
+        assertNull(ImportProgressStateCodec.decode("corrupt"))
+    }
 }

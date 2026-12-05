@@ -195,4 +195,21 @@ class BlobStore(
             missingFromDisk = missingFromDisk
         )
     }
+
+    /**
+     * Removes any leftover hidden temp files (`.*.tmp`) from interrupted writes (A5).
+     */
+    fun sweepStaleTempFiles(): Int {
+        var removed = 0
+        baseBlobsDir.listFiles()?.forEach { shardDir ->
+            if (shardDir.isDirectory) {
+                shardDir.listFiles()?.forEach { file ->
+                    if (file.isFile && file.name.startsWith(".") && file.name.endsWith(".tmp")) {
+                        if (file.delete()) removed++
+                    }
+                }
+            }
+        }
+        return removed
+    }
 }

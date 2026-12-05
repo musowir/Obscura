@@ -18,6 +18,7 @@ interface DatabaseConnection : Closeable {
     fun update(table: String, conflictAlgorithm: Int, values: ContentValues, whereClause: String?, whereArgs: Array<out Any?>?): Int
     fun delete(table: String, whereClause: String?, whereArgs: Array<out Any?>?): Int
     fun query(sql: String, selectionArgs: Array<out Any?>? = null): Cursor
+    fun <T> runInTransaction(block: () -> T): T = block()
     override fun close()
 }
 
@@ -41,6 +42,16 @@ class AndroidDatabaseConnection(private val db: SQLiteDatabase) : DatabaseConnec
     override fun query(sql: String, selectionArgs: Array<out Any?>?): Cursor {
         val stringArgs = selectionArgs?.map { it?.toString() }?.toTypedArray()
         return db.rawQuery(sql, stringArgs)
+    }
+    override fun <T> runInTransaction(block: () -> T): T {
+        db.beginTransaction()
+        return try {
+            val result = block()
+            db.setTransactionSuccessful()
+            result
+        } finally {
+            db.endTransaction()
+        }
     }
     override fun close() = db.close()
 }
@@ -67,6 +78,16 @@ class SqlCipherDatabaseConnection(
     override fun query(sql: String, selectionArgs: Array<out Any?>?): Cursor {
         val stringArgs = selectionArgs?.map { it?.toString() }?.toTypedArray()
         return db.rawQuery(sql, stringArgs)
+    }
+    override fun <T> runInTransaction(block: () -> T): T {
+        db.beginTransaction()
+        return try {
+            val result = block()
+            db.setTransactionSuccessful()
+            result
+        } finally {
+            db.endTransaction()
+        }
     }
     override fun close() = db.close()
 }
@@ -201,6 +222,10 @@ open class CatalogDatabase(
                 false
             }
         }
+    }
+
+    fun insertMediaTransaction(block: () -> Unit) {
+        db.runInTransaction(block)
     }
 
     // --- Media Operations ---

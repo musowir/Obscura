@@ -5,7 +5,9 @@ import com.obscura.gallery.util.DebugLogger
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.io.FilterOutputStream
 import java.io.InputStream
+import java.io.OutputStream
 import java.nio.channels.FileChannel
 import java.nio.channels.SeekableByteChannel
 import java.nio.file.StandardOpenOption
@@ -70,27 +72,52 @@ class BlobStore(
         fileKey: ByteArray,
         mediaId: String
     ): Pair<File, Long> {
+        return writeEncryptedStreamBlob(blobId, fileKey, mediaId) { out ->
+            val buffer = ByteArray(32768)
+            var bytesRead: Int
+            while (sourceStream.read(buffer).also { bytesRead = it } != -1) {
+                out.write(buffer, 0, bytesRead)
+            }
+        }
+    }
+
+    /**
+     * Streams arbitrary plaintext output written inside [writer] directly through
+     * [StreamingContainerV2] encryption into an atomic sharded blob with O(1) RAM overhead (A6).
+     */
+    fun writeEncryptedStreamBlob(
+        blobId: String,
+        fileKey: ByteArray,
+        mediaId: String,
+        writer: (OutputStream) -> Unit
+    ): Pair<File, Long> {
         val destFile = resolveBlobFile(blobId)
         val shardDir = destFile.parentFile ?: baseBlobsDir
         shardDir.mkdirs()
 
         val tempFile = File(shardDir, ".$blobId.tmp")
         DebugLogger.d("BlobStore", "writeBlob start: blobId=$blobId, shardDir=${shardDir.name}, destFile=${destFile.name}")
-        var totalRead = 0L
+        var totalWritten = 0L
 
         try {
             FileOutputStream(tempFile).use { rawOut ->
                 StreamingContainerV2.createEncryptingStream(rawOut, fileKey, mediaId).use { encryptingOut ->
-                    val buffer = ByteArray(32768)
-                    var bytesRead: Int
+                    val countingOut = object : FilterOutputStream(encryptingOut) {
+                        override fun write(b: Int) {
+                            encryptingOut.write(b)
+                            totalWritten++
+                        }
 
-                    while (sourceStream.read(buffer).also { bytesRead = it } != -1) {
-                        encryptingOut.write(buffer, 0, bytesRead)
-                        totalRead += bytesRead
+                        override fun write(b: ByteArray, off: Int, len: Int) {
+                            encryptingOut.write(b, off, len)
+                            totalWritten += len
+                        }
                     }
 
+                    writer(countingOut)
+
                     // Pad to coarse 64 KiB bucket boundary
-                    val remainder = (totalRead % StreamingContainerV2.SEGMENT_SIZE_BYTES).toInt()
+                    val remainder = (totalWritten % StreamingContainerV2.SEGMENT_SIZE_BYTES).toInt()
                     if (remainder > 0) {
                         val padSize = StreamingContainerV2.SEGMENT_SIZE_BYTES - remainder
                         encryptingOut.write(ByteArray(padSize))
@@ -101,7 +128,7 @@ class BlobStore(
                     try {
                         rawOut.fd.sync()
                     } catch (_: Exception) {}
-                    DebugLogger.d("BlobStore", "Wrote $totalRead plaintext bytes (padded remainder=$remainder) to tempFile ${tempFile.name}")
+                    DebugLogger.d("BlobStore", "Wrote $totalWritten plaintext bytes (padded remainder=$remainder) to tempFile ${tempFile.name}")
                 }
             }
 
@@ -112,7 +139,7 @@ class BlobStore(
             }
 
             DebugLogger.d("BlobStore", "writeBlob completed: destFile=${destFile.name}, exists=${destFile.exists()}, length=${destFile.length()}")
-            return destFile to totalRead
+            return destFile to totalWritten
         } catch (e: Exception) {
             DebugLogger.e("BlobStore", "writeBlob failed for blobId=$blobId", e)
             // Interrupted or failed write: clean up partial temp file

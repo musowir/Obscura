@@ -315,6 +315,20 @@ fun LockScreen(
                             triggerError(e.message ?: "Enable an OS screen lock (PIN/pattern/password) in Android Settings.")
                             isConfirmingSetup = false
                             return@launch
+                        } catch (e: Argon2KeyDerivation.Argon2OutOfMemoryException) {
+                            SecureMemory.wipe(firstChars)
+                            setupFirstChars = null
+                            SecureMemory.wipe(pinChars)
+                            triggerError(e.message ?: "Not enough free memory to initialize vault key. Close background apps and retry.")
+                            isConfirmingSetup = false
+                            return@launch
+                        } catch (_: OutOfMemoryError) {
+                            SecureMemory.wipe(firstChars)
+                            setupFirstChars = null
+                            SecureMemory.wipe(pinChars)
+                            triggerError("Device memory is low. Close background apps and try again.")
+                            isConfirmingSetup = false
+                            return@launch
                         } catch (e: KeystoreManager.VaultKeyLostException) {
                             SecureMemory.wipe(firstChars)
                             setupFirstChars = null
@@ -403,6 +417,20 @@ fun LockScreen(
                             triggerError("Confirm your device screen lock to unlock Obscura.")
                         }
                     )
+                    return@launch
+                } catch (e: Argon2KeyDerivation.Argon2OutOfMemoryException) {
+                    SecureMemory.wipe(pinChars)
+                    SecureMemory.wipe(pinBuffer)
+                    pinBufferLen = 0
+                    passphraseInput = ""
+                    triggerError(e.message ?: "Not enough free memory to unlock right now. Close background apps and try again.")
+                    return@launch
+                } catch (_: OutOfMemoryError) {
+                    SecureMemory.wipe(pinChars)
+                    SecureMemory.wipe(pinBuffer)
+                    pinBufferLen = 0
+                    passphraseInput = ""
+                    triggerError("Not enough free memory to unlock right now. Close background apps and try again.")
                     return@launch
                 } catch (_: KeystoreManager.VaultKeyLostException) {
                     SecureMemory.wipe(pinChars)

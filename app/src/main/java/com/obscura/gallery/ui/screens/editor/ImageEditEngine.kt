@@ -9,7 +9,7 @@ import android.graphics.ColorMatrixColorFilter
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
-import java.io.ByteArrayOutputStream
+import java.io.OutputStream
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -164,30 +164,15 @@ object ImageEditEngine {
     }
 
     /**
-     * Decodes a preview bitmap bounded to [maxEdgePx] so UI editing remains responsive in RAM.
+     * Renders full edits directly into [outputStream] (such as an active encrypted cipher stream)
+     * without buffering the compressed JPEG inside an intermediate giant ByteArray (A6).
      */
-    fun decodePreviewBitmap(sourceBytes: ByteArray, maxEdgePx: Int = 1800): Bitmap? {
-        if (sourceBytes.isEmpty()) return null
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeByteArray(sourceBytes, 0, sourceBytes.size, bounds)
-        var sampleSize = 1
-        while (bounds.outWidth / (sampleSize * 2) >= maxEdgePx ||
-            bounds.outHeight / (sampleSize * 2) >= maxEdgePx
-        ) {
-            sampleSize *= 2
-        }
-        return com.obscura.gallery.util.ImageOrientationUtil.decodeOrientedBitmap(sourceBytes, sampleSize = sampleSize)
-    }
-
-    /**
-     * Renders full edits strictly in memory and returns compressed JPEG bytes.
-     */
-    fun renderEditedJpegBytes(
-        sourceBytes: ByteArray,
+    fun renderEditedToStream(
+        original: Bitmap,
         state: ImageEditState,
+        outputStream: OutputStream,
         quality: Int = 92
-    ): ByteArray? {
-        val original = com.obscura.gallery.util.ImageOrientationUtil.decodeOrientedBitmap(sourceBytes) ?: return null
+    ): Triple<Int, Int, Bitmap>? {
         var oriented: Bitmap? = null
         var cropped: Bitmap? = null
         var output: Bitmap? = null
@@ -273,9 +258,23 @@ object ImageEditEngine {
                 }
             }
 
-            val baos = ByteArrayOutputStream()
-            output.compress(Bitmap.CompressFormat.JPEG, quality.coerceIn(70, 100), baos)
-            baos.toByteArray()
+            val compressed = output.compress(Bitmap.CompressFormat.JPEG, quality.coerceIn(70, 100), outputStream)
+            if (!compressed) return null
+
+            // Generate bounded 360px thumbnail directly from rendered bitmap before recycling
+            val longEdge = max(output.width, output.height)
+            val thumb = if (longEdge > 360) {
+                val scale = 360f / longEdge.toFloat()
+                Bitmap.createScaledBitmap(
+                    output,
+                    (output.width * scale).roundToInt().coerceAtLeast(1),
+                    (output.height * scale).roundToInt().coerceAtLeast(1),
+                    true
+                )
+            } else {
+                output.copy(Bitmap.Config.ARGB_8888, false)
+            }
+            Triple(output.width, output.height, thumb)
         } catch (_: OutOfMemoryError) {
             null
         } finally {

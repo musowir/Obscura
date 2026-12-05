@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.obscura.gallery.ObscuraApp
+import com.obscura.gallery.core.crypto.Argon2KeyDerivation
 import com.obscura.gallery.core.crypto.DuplicateDetector
 import com.obscura.gallery.core.crypto.VaultContainerManager
 import com.obscura.gallery.core.keystore.KeystoreDiagnostic
@@ -204,6 +205,9 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                     _statusMessage.value = "Confirm device screen lock and retry"
                     onComplete(false)
                 }
+            } catch (e: Argon2KeyDerivation.Argon2OutOfMemoryException) {
+                _statusMessage.value = e.message ?: "Not enough free memory to update passcode"
+                onComplete(false)
             } catch (e: KeystoreManager.VaultKeyLostException) {
                 _statusMessage.value = e.message ?: "Hardware key invalidated"
                 onComplete(false)
@@ -265,6 +269,9 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                     _statusMessage.value = "Confirm device screen lock and retry"
                     onComplete(false)
                 }
+            } catch (e: Argon2KeyDerivation.Argon2OutOfMemoryException) {
+                _statusMessage.value = e.message ?: "Not enough free memory to update passcode"
+                onComplete(false)
             } catch (e: KeystoreManager.VaultKeyLostException) {
                 _statusMessage.value = e.message ?: "Hardware key invalidated"
                 onComplete(false)
@@ -312,6 +319,9 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                     _statusMessage.value = "Confirm device screen lock and retry"
                     onComplete(false)
                 }
+            } catch (e: Argon2KeyDerivation.Argon2OutOfMemoryException) {
+                _statusMessage.value = e.message ?: "Not enough free memory to update passcode"
+                onComplete(false)
             } catch (e: KeystoreManager.VaultKeyLostException) {
                 _statusMessage.value = e.message ?: "Hardware key invalidated"
                 onComplete(false)

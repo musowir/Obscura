@@ -27,6 +27,8 @@ import com.obscura.gallery.data.db.ThumbnailRecord
 import com.obscura.gallery.data.model.Album
 import com.obscura.gallery.data.model.EncryptedMedia
 import com.obscura.gallery.data.model.VaultSession
+import com.obscura.gallery.ui.screens.editor.ImageEditEngine
+import com.obscura.gallery.ui.screens.editor.ImageEditState
 import com.obscura.gallery.util.DebugLogger
 import com.obscura.gallery.util.ExifStripper
 import com.obscura.gallery.util.ImageOrientationUtil
@@ -54,11 +56,6 @@ import java.util.concurrent.ConcurrentHashMap
  * and one-time recovery key backups.
  */
 class VaultRepository(private val context: Context) {
-
-    data class DecryptedPayload(
-        val fullImageBytes: ByteArray,
-        val mimeType: String = "image/jpeg"
-    )
 
     private val containerManager: VaultContainerManager by lazy {
         (context.applicationContext as ObscuraApp).containerManager
@@ -600,34 +597,37 @@ class VaultRepository(private val context: Context) {
 
         try {
             if (needsNormalization) {
-                val baos = ByteArrayOutputStream(headerLen.coerceAtLeast(64 * 1024))
-                baos.write(headerBuf, 0, headerLen)
-                val copyBuf = ByteArray(32768)
-                var read: Int
-                while (inputStream.read(copyBuf).also { read = it } != -1) {
-                    baos.write(copyBuf, 0, read)
-                }
-                val decodedBytes = baos.toByteArray()
-                val rawImageBytes = ImageOrientationUtil.normalizeJpegOrientationIfNeeded(decodedBytes, originalMimeType)
-                if (rawImageBytes !== decodedBytes) {
-                    SecureMemory.wipe(decodedBytes)
-                }
-                val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                BitmapFactory.decodeByteArray(rawImageBytes, 0, rawImageBytes.size, options)
-                width = options.outWidth
-                height = options.outHeight
-                val sampleSize = calculateInSampleSize(options, 360, 360)
-                thumbBitmap = ImageOrientationUtil.decodeOrientedBitmap(rawImageBytes, sampleSize = sampleSize)
-                writtenSize = rawImageBytes.size.toLong()
+                // Stage encrypted bytes first in O(1) RAM, then decode boundedly & stream normalized JPEG (A6).
+                val tempBlobId = UUID.randomUUID().toString().replace("-", "")
+                val tempFileKey = KeyHierarchy.generateFileKey()
+                val combinedStream = SequenceInputStream(ByteArrayInputStream(headerBuf, 0, headerLen), inputStream)
+                var normalizedBmp: Bitmap? = null
                 try {
-                    blobStore.writeBlob(
+                    val tempSize = blobStore.writeBlobWithByteCount(
+                        blobId = tempBlobId,
+                        sourceStream = combinedStream,
+                        fileKey = tempFileKey,
+                        mediaId = tempBlobId
+                    ).second
+                    normalizedBmp = decodeOrientedBitmapWithOomFallback(
+                        blobId = tempBlobId,
+                        fileKey = tempFileKey,
+                        mediaId = tempBlobId,
+                        sizeBytes = tempSize
+                    ) ?: throw IllegalStateException("Failed decoding normalized JPEG")
+                    width = normalizedBmp.width
+                    height = normalizedBmp.height
+                    writtenSize = blobStore.writeEncryptedStreamBlob(
                         blobId = blobId,
-                        sourceStream = ByteArrayInputStream(rawImageBytes),
                         fileKey = fileKey,
                         mediaId = mediaId
-                    )
+                    ) { encOut ->
+                        normalizedBmp.compress(Bitmap.CompressFormat.JPEG, 95, encOut)
+                    }.second
+                    thumbBitmap = createBoundedThumbnail(normalizedBmp, 360)
                 } finally {
-                    SecureMemory.wipe(rawImageBytes)
+                    normalizedBmp?.recycle()
+                    blobStore.cryptoErase(tempBlobId, tempFileKey)
                 }
             } else {
                 // Stream upright/non-JPEG files directly into AEAD BlobStore in O(1) RAM (S-06).
@@ -1002,94 +1002,42 @@ class VaultRepository(private val context: Context) {
         }
 
     /**
-     * Decrypts an image payload entirely in RAM using StreamingContainerV2.
-     */
-    suspend fun getFullMedia(media: EncryptedMedia): DecryptedPayload? = withContext(Dispatchers.IO) {
-        val fileKey = acquireFileKey(media.id, allowGenerateIfMissing = false) ?: run {
-            DebugLogger.e("VaultRepo", "getFullMedia: No file key for mediaId=${media.id}")
-            return@withContext null
-        }
-
-        val blobFile = blobStore.resolveBlobFile(media.blobFileName)
-        if (!blobFile.exists()) {
-            DebugLogger.e("VaultRepo", "getFullMedia: Blob file does not exist: ${blobFile.absolutePath}")
-            releaseTemporaryKey(fileKey)
-            return@withContext null
-        }
-
-        try {
-            val baos = ByteArrayOutputStream()
-            blobStore.openDecryptingStream(media.blobFileName, fileKey, media.id).use { decryptingIn ->
-                val buffer = ByteArray(32768)
-                var bytesRead: Int
-                while (decryptingIn.read(buffer).also { bytesRead = it } != -1) {
-                    baos.write(buffer, 0, bytesRead)
-                }
-            }
-            val allDecrypted = baos.toByteArray()
-            val payloadBytes = if (media.sizeBytes in 1 until allDecrypted.size.toLong()) {
-                allDecrypted.copyOfRange(0, media.sizeBytes.toInt())
-            } else {
-                allDecrypted
-            }
-            DecryptedPayload(fullImageBytes = payloadBytes, mimeType = media.mimeType)
-        } catch (e: Exception) {
-            DebugLogger.e("VaultRepo", "getFullMedia: Exception decrypting media ${media.id}", e)
-            null
-        } finally {
-            releaseTemporaryKey(fileKey)
-        }
-    }
-
-    /**
-     * Exports a decrypted copy to a user-selected SAF Uri, stripping EXIF/GPS/IPTC by default.
+     * Exports a decrypted copy to a user-selected SAF Uri using bounded O(1) streaming RAM,
+     * stripping EXIF/XMP/IPTC/Comment segments by default (A6).
      */
     suspend fun exportMedia(
         media: EncryptedMedia,
         destinationUri: Uri,
         stripExif: Boolean = true
     ): Boolean = withContext(Dispatchers.IO) {
-        if (media.isVideo || !stripExif) {
-            val fileKey = acquireFileKey(media.id, allowGenerateIfMissing = false) ?: return@withContext false
-            try {
-                context.contentResolver.openOutputStream(destinationUri)?.use { outStream ->
-                    openBoundedDecryptStream(media.blobFileName, fileKey, media.id, media.sizeBytes).use { decIn ->
+        val fileKey = acquireFileKey(media.id, allowGenerateIfMissing = false) ?: return@withContext false
+        val blobFile = blobStore.resolveBlobFile(media.blobFileName)
+        if (!blobFile.exists()) {
+            releaseTemporaryKey(fileKey)
+            return@withContext false
+        }
+        try {
+            val outStream = context.contentResolver.openOutputStream(destinationUri) ?: return@withContext false
+            outStream.use { dest ->
+                openBoundedDecryptStream(media.blobFileName, fileKey, media.id, media.sizeBytes).use { decIn ->
+                    if (media.isVideo || !stripExif) {
                         val buffer = ByteArray(32768)
                         var n: Int
                         while (decIn.read(buffer).also { n = it } != -1) {
-                            outStream.write(buffer, 0, n)
+                            dest.write(buffer, 0, n)
                         }
-                        outStream.flush()
+                    } else {
+                        ExifStripper.stripMetadataStream(decIn, dest, media.mimeType)
                     }
-                }
-                true
-            } catch (e: Exception) {
-                DebugLogger.e("VaultRepo", "Streaming export failed", e)
-                false
-            } finally {
-                releaseTemporaryKey(fileKey)
-            }
-        } else {
-            val payload = getFullMedia(media) ?: return@withContext false
-            val bytesToWrite = if (stripExif) {
-                ExifStripper.stripMetadata(payload.fullImageBytes, media.mimeType)
-            } else {
-                payload.fullImageBytes
-            }
-            try {
-                context.contentResolver.openOutputStream(destinationUri)?.use { outputStream ->
-                    outputStream.write(bytesToWrite)
-                    outputStream.flush()
-                }
-                true
-            } catch (e: Exception) {
-                false
-            } finally {
-                SecureMemory.wipe(payload.fullImageBytes)
-                if (bytesToWrite !== payload.fullImageBytes) {
-                    SecureMemory.wipe(bytesToWrite)
+                    dest.flush()
                 }
             }
+            true
+        } catch (e: Exception) {
+            DebugLogger.e("VaultRepo", "Streaming export failed", e)
+            false
+        } finally {
+            releaseTemporaryKey(fileKey)
         }
     }
 
@@ -1287,24 +1235,26 @@ class VaultRepository(private val context: Context) {
     }
 
     /**
-     * Encrypts and stores edited image bytes entirely in memory (no plaintext written to disk).
+     * Applies [editState] by streaming source decoding (with automatic OOM sample fallback)
+     * and writing edited JPEG bytes directly into [StreamingContainerV2] without full-image RAM buffers (A6).
      */
-    suspend fun saveEditedImage(
+    suspend fun applyEditsStreaming(
         original: EncryptedMedia,
-        editedJpegBytes: ByteArray,
+        editState: ImageEditState,
         replaceOriginal: Boolean
     ): EncryptedMedia? = withContext(Dispatchers.IO) {
-        if (editedJpegBytes.isEmpty()) return@withContext null
         val isDecoy = VaultSession.isDecoyMode.value
-        val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeByteArray(editedJpegBytes, 0, editedJpegBytes.size, options)
-        val width = options.outWidth
-        val height = options.outHeight
-        val thumbOptions = BitmapFactory.Options().apply {
-            inSampleSize = calculateInSampleSize(options, 360, 360)
-        }
-        val thumbBitmap = BitmapFactory.decodeByteArray(editedJpegBytes, 0, editedJpegBytes.size, thumbOptions)
-            ?: createFallbackThumbnailBitmap()
+        val origFileKey = acquireFileKey(original.id, allowGenerateIfMissing = false) ?: return@withContext null
+        val sourceBitmap = try {
+            decodeOrientedBitmapWithOomFallback(
+                blobId = original.blobFileName,
+                fileKey = origFileKey,
+                mediaId = original.id,
+                sizeBytes = original.sizeBytes
+            )
+        } finally {
+            releaseTemporaryKey(origFileKey)
+        } ?: return@withContext null
 
         val targetId = if (replaceOriginal) original.id else UUID.randomUUID().toString()
         val newBlobId = UUID.randomUUID().toString().replace("-", "")
@@ -1313,23 +1263,38 @@ class VaultRepository(private val context: Context) {
             mediaWrappedKeys.remove(targetId)
             perFileKeys.remove(targetId)?.let { SecureMemory.wipe(it) }
         }
-        val fileKey = acquireFileKey(targetId, allowGenerateIfMissing = true) ?: return@withContext null
+        val fileKey = acquireFileKey(targetId, allowGenerateIfMissing = true) ?: run {
+            sourceBitmap.recycle()
+            return@withContext null
+        }
         val wrappedBytes = mediaWrappedKeys[targetId]
         val wrappedBase64 = wrappedBytes?.let { Base64.encodeToString(it, Base64.NO_WRAP) }
 
-        try {
-            blobStore.writeBlob(
+        var renderResult: Triple<Int, Int, Bitmap>? = null
+        val writtenSize: Long = try {
+            blobStore.writeEncryptedStreamBlob(
                 blobId = newBlobId,
-                sourceStream = ByteArrayInputStream(editedJpegBytes),
                 fileKey = fileKey,
                 mediaId = targetId
-            )
+            ) { encOut ->
+                renderResult = ImageEditEngine.renderEditedToStream(
+                    original = sourceBitmap,
+                    state = editState,
+                    outputStream = encOut
+                )
+                if (renderResult == null) {
+                    throw IllegalStateException("Edited bitmap rendering failed")
+                }
+            }.second
+        } catch (t: Throwable) {
+            blobStore.cryptoErase(newBlobId, null)
+            DebugLogger.e("VaultRepo", "Streaming edit render failed for ${original.id}", t)
+            return@withContext null
         } finally {
             releaseTemporaryKey(fileKey)
-            SecureMemory.wipe(editedJpegBytes)
         }
 
-        val writtenSize = editedJpegBytes.size.toLong()
+        val (width, height, thumbBitmap) = renderResult ?: return@withContext null
         thumbnailCache.put(targetId, thumbBitmap)
 
         if (replaceOriginal) {
@@ -1636,6 +1601,43 @@ class VaultRepository(private val context: Context) {
         }
         val oriented = decoded?.let { ImageOrientationUtil.applyExifOrientation(it, orientation) }
         return Triple(finalW, finalH, oriented)
+    }
+
+    private fun decodeOrientedBitmapWithOomFallback(
+        blobId: String,
+        fileKey: ByteArray,
+        mediaId: String,
+        sizeBytes: Long
+    ): Bitmap? {
+        for (maxDim in intArrayOf(4096, 2048, 1024)) {
+            try {
+                val (_, _, bmp) = decodeDownsampledFromBlob(
+                    blobId = blobId,
+                    fileKey = fileKey,
+                    mediaId = mediaId,
+                    sizeBytes = sizeBytes,
+                    maxDimension = maxDim
+                )
+                if (bmp != null) return bmp
+            } catch (_: OutOfMemoryError) {
+                System.gc()
+            }
+        }
+        return null
+    }
+
+    private fun createBoundedThumbnail(source: Bitmap, maxEdge: Int): Bitmap {
+        val longEdge = maxOf(source.width, source.height)
+        if (longEdge <= maxEdge) {
+            return source.copy(Bitmap.Config.ARGB_8888, false)
+        }
+        val scale = maxEdge.toFloat() / longEdge.toFloat()
+        return Bitmap.createScaledBitmap(
+            source,
+            (source.width * scale).toInt().coerceAtLeast(1),
+            (source.height * scale).toInt().coerceAtLeast(1),
+            true
+        )
     }
 
     private fun readAtMost(input: InputStream, dest: ByteArray): Int {

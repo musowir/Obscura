@@ -66,6 +66,14 @@ object Argon2KeyDerivation {
         return salt
     }
 
+    private const val OOM_UNLOCK_MESSAGE =
+        "Not enough free memory for Argon2id unlock. Close background apps and try again."
+
+    class Argon2OutOfMemoryException(
+        message: String = OOM_UNLOCK_MESSAGE,
+        cause: Throwable? = null
+    ) : RuntimeException(message, cause)
+
     /**
      * Stretches a user passcode using Argon2id.
      *
@@ -81,24 +89,28 @@ object Argon2KeyDerivation {
     ): ByteArray {
         require(salt.isNotEmpty()) { "Salt cannot be empty" }
 
-        val builder = Argon2Parameters.Builder(Argon2Parameters.ARGON2_id)
+        val argon2Params = Argon2Parameters.Builder(Argon2Parameters.ARGON2_id)
             .withVersion(Argon2Parameters.ARGON2_VERSION_13)
             .withIterations(params.iterations)
             .withMemoryAsKB(params.memoryKiB)
             .withParallelism(params.parallelism)
             .withSalt(salt)
+            .build()
 
-        val argon2Params = builder.build()
-        val generator = Argon2BytesGenerator()
-        generator.init(argon2Params)
-
+        var generator: Argon2BytesGenerator? = Argon2BytesGenerator()
         val passcodeBytes = charArrayToUtf8Bytes(passcode)
         val derivedKey = ByteArray(DERIVED_KEY_LENGTH_BYTES)
 
         try {
-            generator.generateBytes(passcodeBytes, derivedKey, 0, derivedKey.size)
+            generator?.init(argon2Params)
+            generator?.generateBytes(passcodeBytes, derivedKey, 0, derivedKey.size)
             return derivedKey
+        } catch (oom: OutOfMemoryError) {
+            generator = null
+            Arrays.fill(derivedKey, 0.toByte())
+            throw Argon2OutOfMemoryException(OOM_UNLOCK_MESSAGE, oom)
         } finally {
+            generator = null
             Arrays.fill(passcodeBytes, 0.toByte())
         }
     }
@@ -129,6 +141,9 @@ object Argon2KeyDerivation {
                 val estimated = (targetDurationMs.toDouble() / duration.toDouble()).toInt()
                 iterations = estimated.coerceIn(1, 10)
             }
+        } catch (_: Argon2OutOfMemoryException) {
+            // Fallback for severely memory-constrained environments
+            return Argon2Params(iterations = 3, memoryKiB = 32768, parallelism = 1)
         } catch (_: OutOfMemoryError) {
             // Fallback for severely memory-constrained environments
             return Argon2Params(iterations = 3, memoryKiB = 32768, parallelism = 1)

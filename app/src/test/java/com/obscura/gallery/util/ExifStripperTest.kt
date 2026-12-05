@@ -4,6 +4,7 @@ import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.DataOutputStream
 import java.util.zip.CRC32
@@ -80,5 +81,23 @@ class ExifStripperTest {
             update(data)
         }.value.toInt()
         out.writeInt(crc)
+    }
+
+    @Test
+    fun streamStrippingMatchesBytesWithoutFullBufferRetention() {
+        val baos = ByteArrayOutputStream()
+        baos.write(byteArrayOf(0xFF.toByte(), 0xD8.toByte()))
+        val exifPayload = "Exif\u0000\u0000MODEL_SECRET_XYZ".toByteArray()
+        val app1Len = exifPayload.size + 2
+        baos.write(byteArrayOf(0xFF.toByte(), 0xE1.toByte(), (app1Len shr 8).toByte(), (app1Len and 0xFF).toByte()))
+        baos.write(exifPayload)
+        val scanData = byteArrayOf(0xFF.toByte(), 0xDA.toByte(), 0x00, 0x04, 0x55, 0x66, 0xFF.toByte(), 0xD9.toByte())
+        baos.write(scanData)
+
+        val streamOut = ByteArrayOutputStream()
+        ExifStripper.stripMetadataStream(ByteArrayInputStream(baos.toByteArray()), streamOut, "image/jpeg")
+        val streamed = streamOut.toByteArray()
+        assertFalse(String(streamed, Charsets.ISO_8859_1).contains("MODEL_SECRET_XYZ"))
+        assertTrue(streamed.copyOfRange(2, streamed.size).contentEquals(scanData))
     }
 }

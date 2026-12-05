@@ -4,40 +4,57 @@ import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
 import java.io.DataOutputStream
-import java.nio.ByteBuffer
+import java.io.EOFException
+import java.io.InputStream
+import java.io.OutputStream
+import java.io.SequenceInputStream
 import java.util.zip.CRC32
 
 /**
  * Strips EXIF, XMP, GPS, IPTC, and text metadata chunks from JPEG and PNG images
- * before user-initiated export, per Agent Brief §2 ("Export strips EXIF by default").
+ * before user-initiated export in O(1) streaming RAM per Workstream A (A6).
  */
 object ExifStripper {
 
+    private const val STREAM_BUFFER_SIZE = 32768
+
     /**
-     * Strips metadata segments from raw image bytes depending on format signature.
-     * For unrecognized formats, returns the original bytes untouched.
+     * Convenience wrapper for small in-memory payloads/tests. Production export paths
+     * should stream directly via [stripMetadataStream] to avoid full-image RAM allocations.
      */
     fun stripMetadata(bytes: ByteArray, mimeType: String = ""): ByteArray {
         if (bytes.size < 8) return bytes
+        val out = ByteArrayOutputStream(bytes.size)
+        stripMetadataStream(ByteArrayInputStream(bytes), out, mimeType)
+        return out.toByteArray()
+    }
 
-        return when {
-            isJpeg(bytes) || mimeType.equals("image/jpeg", ignoreCase = true) || mimeType.equals("image/jpg", ignoreCase = true) -> {
-                if (isJpeg(bytes)) stripJpegSegments(bytes) else bytes
+    /**
+     * Streams image bytes from [input] to [output], removing JPEG/PNG metadata segments
+     * cleanly using bounded O(1) buffers instead of loading the entire image into memory.
+     */
+    fun stripMetadataStream(input: InputStream, output: OutputStream, mimeType: String = "") {
+        val header = ByteArray(8)
+        val headerLen = readAtMost(input, header)
+        if (headerLen <= 0) return
+
+        val replay = SequenceInputStream(ByteArrayInputStream(header, 0, headerLen), input)
+        when {
+            headerLen >= 2 && isJpegHeader(header) -> stripJpegStream(replay, output)
+            headerLen >= 8 && isPngHeader(header) -> stripPngStream(replay, output)
+            mimeType.equals("image/jpeg", ignoreCase = true) || mimeType.equals("image/jpg", ignoreCase = true) -> {
+                if (headerLen >= 2 && isJpegHeader(header)) stripJpegStream(replay, output) else copyStream(replay, output)
             }
-            isPng(bytes) || mimeType.equals("image/png", ignoreCase = true) -> {
-                if (isPng(bytes)) stripPngChunks(bytes) else bytes
-            }
-            else -> bytes
+            else -> copyStream(replay, output)
         }
     }
 
-    private fun isJpeg(bytes: ByteArray): Boolean {
-        return bytes.size >= 2 && (bytes[0].toInt() and 0xFF) == 0xFF && (bytes[1].toInt() and 0xFF) == 0xD8
+    private fun isJpegHeader(bytes: ByteArray): Boolean {
+        return (bytes[0].toInt() and 0xFF) == 0xFF && (bytes[1].toInt() and 0xFF) == 0xD8
     }
 
-    private fun isPng(bytes: ByteArray): Boolean {
-        return bytes.size >= 8 &&
-            (bytes[0].toInt() and 0xFF) == 0x89 &&
+    private fun isPngHeader(bytes: ByteArray): Boolean {
+        return (bytes[0].toInt() and 0xFF) == 0x89 &&
             bytes[1] == 0x50.toByte() &&
             bytes[2] == 0x4E.toByte() &&
             bytes[3] == 0x47.toByte() &&
@@ -47,120 +64,165 @@ object ExifStripper {
             bytes[7] == 0x0A.toByte()
     }
 
-    /**
-     * Losslessly removes APP1 (0xE1: EXIF/XMP), APP13 (0xED: IPTC/Photoshop),
-     * APP12 (0xEC: Ducky), and COM (0xFE: Comments) segments from JPEG bytes.
-     */
-    private fun stripJpegSegments(bytes: ByteArray): ByteArray {
-        val out = ByteArrayOutputStream(bytes.size)
-        out.write(0xFF)
-        out.write(0xD8) // SOI
+    private fun stripJpegStream(input: InputStream, out: OutputStream) {
+        val soi = ByteArray(2)
+        if (readAtMost(input, soi) < 2) {
+            out.write(soi)
+            return
+        }
+        out.write(soi)
 
-        var pos = 2
-        while (pos < bytes.size) {
-            // Find next 0xFF marker prefix
-            if ((bytes[pos].toInt() and 0xFF) != 0xFF) {
-                // Unexpected byte outside marker; write rest verbatim and stop parsing
-                out.write(bytes, pos, bytes.size - pos)
+        val buf = ByteArray(STREAM_BUFFER_SIZE)
+        while (true) {
+            val b = input.read()
+            if (b == -1) break
+            if (b != 0xFF) {
+                out.write(b)
+                copyStream(input, out, buf)
                 break
             }
 
-            // Skip fill 0xFF bytes
-            while (pos < bytes.size && (bytes[pos].toInt() and 0xFF) == 0xFF) {
-                pos++
+            var marker = input.read()
+            while (marker == 0xFF) {
+                marker = input.read()
             }
-            if (pos >= bytes.size) break
+            if (marker == -1) break
 
-            val marker = bytes[pos].toInt() and 0xFF
-            pos++
-
-            // Markers without length payload
             if (marker == 0x00 || marker == 0xD8 || (marker in 0xD0..0xD7)) {
                 out.write(0xFF)
                 out.write(marker)
                 continue
             }
 
-            // EOI
             if (marker == 0xD9) {
                 out.write(0xFF)
                 out.write(0xD9)
                 break
             }
 
-            // SOS (Start of Scan): compressed entropy stream follows until EOI
             if (marker == 0xDA) {
                 out.write(0xFF)
                 out.write(0xDA)
-                out.write(bytes, pos, bytes.size - pos)
+                copyStream(input, out, buf)
                 break
             }
 
-            if (pos + 2 > bytes.size) break
-            val segmentLength = ((bytes[pos].toInt() and 0xFF) shl 8) or (bytes[pos + 1].toInt() and 0xFF)
-            if (segmentLength < 2 || pos + segmentLength > bytes.size) {
+            val lenHi = input.read()
+            val lenLo = input.read()
+            if (lenHi == -1 || lenLo == -1) break
+            val segmentLength = (lenHi shl 8) or lenLo
+            if (segmentLength < 2) {
                 out.write(0xFF)
                 out.write(marker)
-                out.write(bytes, pos, bytes.size - pos)
+                out.write(lenHi)
+                out.write(lenLo)
+                copyStream(input, out, buf)
                 break
             }
 
-            // Strip APP1 (EXIF/XMP), APP2/EXIF-extensions? Keep ICC profile if APP2, strip APP1/APP12/APP13/COM
+            val payloadLen = segmentLength - 2
             val shouldStrip = marker == 0xE1 || marker == 0xEC || marker == 0xED || marker == 0xFE
-            if (!shouldStrip) {
+            if (shouldStrip) {
+                if (!skipExact(input, payloadLen.toLong(), buf)) break
+            } else {
                 out.write(0xFF)
                 out.write(marker)
-                out.write(bytes, pos, segmentLength)
+                out.write(lenHi)
+                out.write(lenLo)
+                if (!copyExact(input, out, payloadLen.toLong(), buf)) break
             }
-            pos += segmentLength
         }
-
-        return out.toByteArray()
     }
 
-    /**
-     * Losslessly removes ancillary PNG metadata chunks (eXIf, tEXt, zTXt, iTXt, tIME)
-     * while preserving critical image chunks (IHDR, PLTE, IDAT, IEND, tRNS, gAMA, etc.).
-     */
-    private fun stripPngChunks(bytes: ByteArray): ByteArray {
-        val out = ByteArrayOutputStream(bytes.size)
-        // Write 8-byte PNG signature
-        out.write(bytes, 0, 8)
+    private fun stripPngStream(input: InputStream, out: OutputStream) {
+        val sig = ByteArray(8)
+        if (readAtMost(input, sig) < 8) {
+            out.write(sig)
+            return
+        }
+        out.write(sig)
 
-        val dataIn = DataInputStream(ByteArrayInputStream(bytes, 8, bytes.size - 8))
+        val dataIn = DataInputStream(input)
         val dataOut = DataOutputStream(out)
         val metadataChunks = setOf("eXIf", "tEXt", "zTXt", "iTXt", "tIME")
+        val buf = ByteArray(STREAM_BUFFER_SIZE)
 
         try {
-            while (dataIn.available() >= 12) {
-                val length = dataIn.readInt()
-                if (length < 0 || length > bytes.size) break
+            while (true) {
+                val length: Int = try {
+                    dataIn.readInt()
+                } catch (_: EOFException) {
+                    break
+                }
+                if (length < 0 || length > 64 * 1024 * 1024) break
+
                 val typeBytes = ByteArray(4)
                 dataIn.readFully(typeBytes)
                 val chunkType = String(typeBytes, Charsets.US_ASCII)
-                val chunkData = ByteArray(length)
-                dataIn.readFully(chunkData)
-                val crc = dataIn.readInt()
 
-                if (chunkType !in metadataChunks) {
+                if (chunkType in metadataChunks) {
+                    if (!skipExact(dataIn, length.toLong() + 4L, buf)) break
+                } else {
                     dataOut.writeInt(length)
                     dataOut.write(typeBytes)
-                    dataOut.write(chunkData)
-                    // Preserve verified CRC
-                    val crcCheck = CRC32().apply {
-                        update(typeBytes)
-                        update(chunkData)
-                    }.value.toInt()
-                    dataOut.writeInt(if (crc == crcCheck) crc else crcCheck)
+                    val crc = CRC32().apply { update(typeBytes) }
+                    var remaining = length.toLong()
+                    while (remaining > 0L) {
+                        val toRead = minOf(remaining, buf.size.toLong()).toInt()
+                        dataIn.readFully(buf, 0, toRead)
+                        dataOut.write(buf, 0, toRead)
+                        crc.update(buf, 0, toRead)
+                        remaining -= toRead
+                    }
+                    val storedCrc = dataIn.readInt()
+                    val calcCrc = crc.value.toInt()
+                    dataOut.writeInt(if (storedCrc == calcCrc) storedCrc else calcCrc)
                 }
 
                 if (chunkType == "IEND") break
             }
-        } catch (_: Exception) {
-            return bytes
+        } catch (_: EOFException) {
+            // Cleanly finished stream
         }
+    }
 
-        dataOut.flush()
-        return out.toByteArray()
+    private fun readAtMost(input: InputStream, dest: ByteArray): Int {
+        var total = 0
+        while (total < dest.size) {
+            val n = input.read(dest, total, dest.size - total)
+            if (n <= 0) break
+            total += n
+        }
+        return total
+    }
+
+    private fun copyStream(input: InputStream, output: OutputStream, buf: ByteArray = ByteArray(STREAM_BUFFER_SIZE)) {
+        var n: Int
+        while (input.read(buf).also { n = it } != -1) {
+            output.write(buf, 0, n)
+        }
+    }
+
+    private fun copyExact(input: InputStream, output: OutputStream, count: Long, buf: ByteArray): Boolean {
+        var remaining = count
+        while (remaining > 0L) {
+            val toRead = minOf(remaining, buf.size.toLong()).toInt()
+            val n = input.read(buf, 0, toRead)
+            if (n <= 0) return false
+            output.write(buf, 0, n)
+            remaining -= n
+        }
+        return true
+    }
+
+    private fun skipExact(input: InputStream, count: Long, buf: ByteArray): Boolean {
+        var remaining = count
+        while (remaining > 0L) {
+            val toRead = minOf(remaining, buf.size.toLong()).toInt()
+            val n = input.read(buf, 0, toRead)
+            if (n <= 0) return false
+            remaining -= n
+        }
+        return true
     }
 }

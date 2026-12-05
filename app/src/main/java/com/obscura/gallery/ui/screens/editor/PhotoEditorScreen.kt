@@ -79,7 +79,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import com.obscura.gallery.crypto.SecureMemory
 import com.obscura.gallery.data.model.EncryptedMedia
 import com.obscura.gallery.data.repository.VaultRepository
 import com.obscura.gallery.ui.components.ApertureSpinner
@@ -117,7 +116,6 @@ fun PhotoEditorScreen(
     modifier: Modifier = Modifier
 ) {
     val scope = rememberCoroutineScope()
-    var decryptedBytes by remember(media.id) { mutableStateOf<ByteArray?>(null) }
     var basePreviewBitmap by remember(media.id) { mutableStateOf<Bitmap?>(null) }
     var isLoading by remember(media.id) { mutableStateOf(true) }
     var isSaving by remember { mutableStateOf(false) }
@@ -130,23 +128,14 @@ fun PhotoEditorScreen(
 
     LaunchedEffect(media.id) {
         isLoading = true
-        val payload = withContext(Dispatchers.IO) {
-            vaultRepository.getFullMedia(media)
-        }
-        val rawBytes = payload?.fullImageBytes
-        if (rawBytes != null) {
-            decryptedBytes = rawBytes
-            basePreviewBitmap = withContext(Dispatchers.Default) {
-                ImageEditEngine.decodePreviewBitmap(rawBytes, maxEdgePx = 1600)
-            }
+        basePreviewBitmap = withContext(Dispatchers.IO) {
+            vaultRepository.decodeDisplayBitmap(media, maxDimension = 1600)
         }
         isLoading = false
     }
 
     DisposableEffect(media.id) {
         onDispose {
-            decryptedBytes?.let { SecureMemory.wipe(it) }
-            decryptedBytes = null
             basePreviewBitmap?.recycle()
             basePreviewBitmap = null
         }
@@ -241,7 +230,7 @@ fun PhotoEditorScreen(
                     }
                     Button(
                         onClick = { showSaveDialog = true },
-                        enabled = !isLoading && !isSaving && editState.hasChanges && decryptedBytes != null,
+                        enabled = !isLoading && !isSaving && editState.hasChanges && basePreviewBitmap != null,
                         shape = CircleShape,
                         colors = ButtonDefaults.buttonColors(
                             containerColor = MaterialTheme.colorScheme.primary,
@@ -623,19 +612,13 @@ fun PhotoEditorScreen(
                 Button(
                     enabled = !isSaving,
                     onClick = {
-                        val source = decryptedBytes ?: return@Button
                         isSaving = true
                         scope.launch {
-                            val savedItem = withContext(Dispatchers.Default) {
-                                val bytes = ImageEditEngine.renderEditedJpegBytes(source, editState)
-                                if (bytes != null) {
-                                    vaultRepository.saveEditedImage(
-                                        original = media,
-                                        editedJpegBytes = bytes,
-                                        replaceOriginal = false
-                                    )
-                                } else null
-                            }
+                            val savedItem = vaultRepository.applyEditsStreaming(
+                                original = media,
+                                editState = editState,
+                                replaceOriginal = false
+                            )
                             isSaving = false
                             showSaveDialog = false
                             if (savedItem != null) {
@@ -658,19 +641,13 @@ fun PhotoEditorScreen(
                     FilledTonalButton(
                         enabled = !isSaving,
                         onClick = {
-                            val source = decryptedBytes ?: return@FilledTonalButton
                             isSaving = true
                             scope.launch {
-                                val savedItem = withContext(Dispatchers.Default) {
-                                    val bytes = ImageEditEngine.renderEditedJpegBytes(source, editState)
-                                    if (bytes != null) {
-                                        vaultRepository.saveEditedImage(
-                                            original = media,
-                                            editedJpegBytes = bytes,
-                                            replaceOriginal = true
-                                        )
-                                    } else null
-                                }
+                                val savedItem = vaultRepository.applyEditsStreaming(
+                                    original = media,
+                                    editState = editState,
+                                    replaceOriginal = true
+                                )
                                 isSaving = false
                                 showSaveDialog = false
                                 if (savedItem != null) {

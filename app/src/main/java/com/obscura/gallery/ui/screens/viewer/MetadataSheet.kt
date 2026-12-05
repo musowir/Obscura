@@ -43,6 +43,7 @@ import com.obscura.gallery.data.model.EncryptedMedia
 import com.obscura.gallery.ui.designsystem.ControlShape
 import com.obscura.gallery.ui.designsystem.ModalSheetShape
 import com.obscura.gallery.ui.designsystem.TabularFigures
+import com.obscura.gallery.util.ScreenSecurityHelper
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -65,9 +66,11 @@ fun MetadataSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
+        properties = ScreenSecurityHelper.secureModalSheetProperties,
         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
         shape = ModalSheetShape
     ) {
+        ScreenSecurityHelper.EnforceSensitiveWindowContent()
         Column(
             modifier = modifier
                 .fillMaxWidth()

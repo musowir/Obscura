@@ -33,6 +33,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import com.obscura.gallery.util.ScreenSecurityHelper
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -75,6 +76,7 @@ fun DebugLogsDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        properties = ScreenSecurityHelper.secureDialogProperties,
         title = {
             Row(
                 modifier = Modifier.fillMaxWidth(),

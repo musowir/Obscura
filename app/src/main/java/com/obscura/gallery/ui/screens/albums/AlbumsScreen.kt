@@ -1,5 +1,6 @@
 package com.obscura.gallery.ui.screens.albums
 
+import com.obscura.gallery.util.ScreenSecurityHelper
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -339,6 +340,7 @@ fun AlbumsScreen(
     if (showCreateDialog) {
         AlertDialog(
             onDismissRequest = { showCreateDialog = false },
+            properties = ScreenSecurityHelper.secureDialogProperties,
             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
             title = { Text("New album", fontWeight = FontWeight.SemiBold) },
             text = {
@@ -378,6 +380,7 @@ fun AlbumsScreen(
     if (targetRename != null) {
         AlertDialog(
             onDismissRequest = { renamingAlbum = null },
+            properties = ScreenSecurityHelper.secureDialogProperties,
             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
             title = { Text("Rename album", fontWeight = FontWeight.SemiBold) },
             text = {
@@ -415,6 +418,7 @@ fun AlbumsScreen(
     if (targetDelete != null) {
         AlertDialog(
             onDismissRequest = { deletingAlbum = null },
+            properties = ScreenSecurityHelper.secureDialogProperties,
             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
             title = { Text("Delete album?") },
             text = {

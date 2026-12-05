@@ -28,6 +28,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -37,15 +38,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.obscura.gallery.R
 import com.obscura.gallery.core.crypto.PasscodePolicy
 import com.obscura.gallery.core.keystore.KeystoreDiagnostic
 import com.obscura.gallery.crypto.SecureMemory
+import com.obscura.gallery.ui.components.SecurePasscodeInputField
+import com.obscura.gallery.ui.components.rememberSecureSecretInputHandle
 import com.obscura.gallery.ui.designsystem.AlbumTileShape
 import com.obscura.gallery.ui.designsystem.ObscuraIcons
 import com.obscura.gallery.ui.designsystem.TabularFigures
+import com.obscura.gallery.util.ScreenSecurityHelper
 
 enum class SettingsPageId(val id: String, val title: String) {
     SECURITY("security", "Security & access"),
@@ -357,42 +360,39 @@ fun SettingsThresholdSelector(
 @Composable
 fun ChangePasscodeDialog(
     onDismiss: () -> Unit,
-    onConfirm: (oldPin: String, newPin: String) -> Unit
+    onConfirm: (oldPinChars: CharArray, newPinChars: CharArray) -> Unit
 ) {
-    var oldPin by remember { mutableStateOf("") }
-    var newPin by remember { mutableStateOf("") }
-    var confirmPin by remember { mutableStateOf("") }
+    val oldHandle = rememberSecureSecretInputHandle(maxCapacity = 32)
+    val newHandle = rememberSecureSecretInputHandle(maxCapacity = 32)
+    val confirmHandle = rememberSecureSecretInputHandle(maxCapacity = 32)
     var error by remember { mutableStateOf<String?>(null) }
 
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = {
+            oldHandle.clear()
+            newHandle.clear()
+            confirmHandle.clear()
+            onDismiss()
+        },
+        properties = ScreenSecurityHelper.secureDialogProperties,
         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-        title = { Text(stringResource(R.string.settings_passcode_change_title)) },
+        title = {
+            ScreenSecurityHelper.EnforceSensitiveWindowContent()
+            Text(stringResource(R.string.settings_passcode_change_title))
+        },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(
-                    value = oldPin,
-                    onValueChange = { if (it.length <= 16) oldPin = it },
-                    label = { Text("Current passcode") },
-                    visualTransformation = PasswordVisualTransformation(),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
+                SecurePasscodeInputField(
+                    handle = oldHandle,
+                    label = "Current passcode"
                 )
-                OutlinedTextField(
-                    value = newPin,
-                    onValueChange = { if (it.length <= 16) newPin = it },
-                    label = { Text("New passcode (6+ chars)") },
-                    visualTransformation = PasswordVisualTransformation(),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
+                SecurePasscodeInputField(
+                    handle = newHandle,
+                    label = "New passcode (6+ chars)"
                 )
-                OutlinedTextField(
-                    value = confirmPin,
-                    onValueChange = { if (it.length <= 16) confirmPin = it },
-                    label = { Text("Confirm new passcode") },
-                    visualTransformation = PasswordVisualTransformation(),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
+                SecurePasscodeInputField(
+                    handle = confirmHandle,
+                    label = "Confirm new passcode"
                 )
                 if (error != null) {
                     Text(error!!, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
@@ -401,22 +401,38 @@ fun ChangePasscodeDialog(
         },
         confirmButton = {
             Button(onClick = {
-                val validation = PasscodePolicy.validate(newPin.toCharArray())
-                if (oldPin.isEmpty()) {
+                val oldChars = oldHandle.extractChars()
+                val newChars = newHandle.extractChars()
+                val validation = PasscodePolicy.validate(newChars)
+                if (oldChars.isEmpty()) {
+                    SecureMemory.wipe(oldChars)
+                    SecureMemory.wipe(newChars)
                     error = "Enter your current passcode."
                 } else if (!validation.isValid) {
+                    SecureMemory.wipe(oldChars)
+                    SecureMemory.wipe(newChars)
                     error = validation.reason ?: "Choose a stronger passcode."
-                } else if (newPin != confirmPin) {
+                } else if (!newHandle.contentEquals(confirmHandle)) {
+                    SecureMemory.wipe(oldChars)
+                    SecureMemory.wipe(newChars)
                     error = "Passcodes do not match."
                 } else {
-                    onConfirm(oldPin, newPin)
+                    oldHandle.clear()
+                    newHandle.clear()
+                    confirmHandle.clear()
+                    onConfirm(oldChars, newChars)
                 }
             }) {
                 Text(stringResource(R.string.action_update))
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) }
+            TextButton(onClick = {
+                oldHandle.clear()
+                newHandle.clear()
+                confirmHandle.clear()
+                onDismiss()
+            }) { Text(stringResource(R.string.action_cancel)) }
         }
     )
 }
@@ -426,17 +442,25 @@ fun ConfigureDecoyDialog(
     biometricsEnabled: Boolean = false,
     hasConfiguredDecoy: Boolean = false,
     onDismiss: () -> Unit,
-    onConfirm: (decoyPin: String) -> Unit,
+    onConfirm: (decoyPinChars: CharArray) -> Unit,
     onRemove: (() -> Unit)? = null
 ) {
-    var pin by remember { mutableStateOf("") }
-    var confirmPin by remember { mutableStateOf("") }
+    val pinHandle = rememberSecureSecretInputHandle(maxCapacity = 32)
+    val confirmHandle = rememberSecureSecretInputHandle(maxCapacity = 32)
     var error by remember { mutableStateOf<String?>(null) }
 
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = {
+            pinHandle.clear()
+            confirmHandle.clear()
+            onDismiss()
+        },
+        properties = ScreenSecurityHelper.secureDialogProperties,
         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-        title = { Text(stringResource(R.string.settings_decoy_passcode_title)) },
+        title = {
+            ScreenSecurityHelper.EnforceSensitiveWindowContent()
+            Text(stringResource(R.string.settings_decoy_passcode_title))
+        },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
@@ -451,21 +475,13 @@ fun ConfigureDecoyDialog(
                         color = MaterialTheme.colorScheme.error
                     )
                 }
-                OutlinedTextField(
-                    value = pin,
-                    onValueChange = { if (it.length <= 16) pin = it },
-                    label = { Text("Decoy passcode (6+ chars)") },
-                    visualTransformation = PasswordVisualTransformation(),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
+                SecurePasscodeInputField(
+                    handle = pinHandle,
+                    label = "Decoy passcode (6+ chars)"
                 )
-                OutlinedTextField(
-                    value = confirmPin,
-                    onValueChange = { if (it.length <= 16) confirmPin = it },
-                    label = { Text("Confirm decoy passcode") },
-                    visualTransformation = PasswordVisualTransformation(),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
+                SecurePasscodeInputField(
+                    handle = confirmHandle,
+                    label = "Confirm decoy passcode"
                 )
                 if (hasConfiguredDecoy && onRemove != null) {
                     TextButton(
@@ -485,22 +501,29 @@ fun ConfigureDecoyDialog(
         },
         confirmButton = {
             Button(onClick = {
-                val pinChars = pin.toCharArray()
+                val pinChars = pinHandle.extractChars()
                 val validation = PasscodePolicy.validate(pinChars)
-                SecureMemory.wipe(pinChars)
                 if (!validation.isValid) {
+                    SecureMemory.wipe(pinChars)
                     error = validation.reason ?: "Choose a stronger passcode."
-                } else if (pin != confirmPin) {
+                } else if (!pinHandle.contentEquals(confirmHandle)) {
+                    SecureMemory.wipe(pinChars)
                     error = "Passcodes do not match."
                 } else {
-                    onConfirm(pin)
+                    pinHandle.clear()
+                    confirmHandle.clear()
+                    onConfirm(pinChars)
                 }
             }) {
                 Text(stringResource(R.string.action_save))
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) }
+            TextButton(onClick = {
+                pinHandle.clear()
+                confirmHandle.clear()
+                onDismiss()
+            }) { Text(stringResource(R.string.action_cancel)) }
         }
     )
 }

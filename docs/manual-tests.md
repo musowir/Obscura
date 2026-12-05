@@ -97,3 +97,22 @@ Verify that leaving the app locks the vault and wipes keys from memory in less t
    - Select a photo or cancel the picker.
    - Verify Obscura returns to the foreground still unlocked, without requiring a passcode re-entry, because the system picker holds an active `ExemptionToken`.
    - Now press **Home**: verify the token was released and the app immediately locks.
+
+---
+
+## Test 5: Android 14/15 Screen Exposure, Dialog FLAG_SECURE & Import Notification Checklist (A7 / D3)
+
+### Objective
+Verify that screenshots, screen recording, recents snapshots, dialogs, camera, QR recovery screen, accessibility scraping, and foreground import notifications do not expose any vault content on Android 14/15.
+
+### Checklist
+- [ ] **LockScreen & Passphrase entry (`FLAG_SECURE`):** Screenshots and screen recordings blocked (even if Privacy toggle is changed).
+- [ ] **Camera screen (`PrivateCameraScreen`):** Screenshots and screen recordings blocked while camera preview is visible.
+- [ ] **QR & Recovery Key (`BackupRestoreScreen`):** Screenshots and screen recordings blocked on QR bitmap and recovery key text; no clipboard copy button present (`D4`).
+- [ ] **Dialogs & Sheets:** Open Change Passcode, Configure Decoy, Move Album, Delete Confirmation, Metadata Bottom Sheet — verify system screenshot is blocked while each overlay has focus (`SecureFlagPolicy.SecureOn`).
+- [ ] **Recents privacy mask:** Switch to Recent Apps overview — verify snapshot shows neutral mask with no thumbnails or metadata.
+- [ ] **Discreet import notification (`D3`):** Trigger an import under System Tools / Local Cache alias and check lock screen + shade — verify notification uses neutral text with zero filenames, vault wording, or sensitive previews (`VISIBILITY_SECRET`).
+- [ ] **Accessibility data sensitivity (Android 14+):** Verify third-party non-accessibility-tool inspectors cannot read passcode fields or vault views (`ACCESSIBILITY_DATA_SENSITIVE_YES`).
+
+### Observed Result (iQOO Neo 9 Pro)
+`pending device run`

@@ -123,6 +123,7 @@ import com.obscura.gallery.ui.screens.upgrade.LegacyUpgradePrompt
 import com.obscura.gallery.ui.screens.viewer.MediaViewerScreen
 import com.obscura.gallery.util.DebugLogger
 import com.obscura.gallery.util.LauncherAliasManager
+import com.obscura.gallery.util.ScreenSecurityHelper
 import kotlin.coroutines.cancellation.CancellationException
 
 class MainActivity : FragmentActivity() {
@@ -198,8 +199,9 @@ class MainActivity : FragmentActivity() {
         val preferences = app.preferences
         val repository = app.repository
 
-        // Enforce FLAG_SECURE & recent-apps screenshot protection
-        updateScreenSecurity(preferences.isAntiScreenshotEnabled)
+        // Enforce FLAG_SECURE, recent-apps screenshot protection, and API 34+ accessibility privacy
+        ScreenSecurityHelper.markAccessibilitySensitive(window.decorView)
+        updateScreenSecurity(true)
 
         setContent {
             val themeMode by preferences.themeModeFlow.collectAsState()
@@ -264,6 +266,14 @@ class MainActivity : FragmentActivity() {
 
                 val backStack = remember { VaultBackStack(Screen.Gallery) }
                 val currentScreen = backStack.current
+                LaunchedEffect(isAntiScreenshot, isUnlocked, currentScreen) {
+                    val mustSecure = isAntiScreenshot ||
+                        !isUnlocked ||
+                        currentScreen is Screen.Camera ||
+                        currentScreen is Screen.BackupRestore ||
+                        currentScreen is Screen.IntruderLogs
+                    updateScreenSecurity(mustSecure)
+                }
                 var hasLegacyInstall by remember {
                     mutableStateOf(LegacyInstallDetector.isLegacyV1Detected(this@MainActivity))
                 }
@@ -873,6 +883,7 @@ class MainActivity : FragmentActivity() {
                         if (recoveryRequiredMsg != null) {
                             AlertDialog(
                                 onDismissRequest = { repository.dismissRecoveryNotice() },
+                                properties = ScreenSecurityHelper.secureDialogProperties,
                                 containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                                 title = { Text("Catalog recovery needed") },
                                 text = {
@@ -910,6 +921,7 @@ class MainActivity : FragmentActivity() {
                     if (BuildConfig.DEBUG && debugCrashTrace != null) {
                         AlertDialog(
                             onDismissRequest = { debugCrashTrace = null },
+                            properties = ScreenSecurityHelper.secureDialogProperties,
                             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                             title = { Text("Previous crash trace") },
                             text = {

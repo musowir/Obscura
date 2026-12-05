@@ -171,15 +171,15 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun changePasscode(
-        oldPin: String,
-        newPin: String,
+        oldPinChars: CharArray,
+        newPinChars: CharArray,
         isDecoySession: Boolean,
         onCredentialRequired: (() -> Unit)? = null,
         onComplete: (Boolean) -> Unit
     ) {
         viewModelScope.launch {
-            val oldChars = oldPin.toCharArray()
-            val newChars = newPin.toCharArray()
+            val oldChars = oldPinChars.clone()
+            val newChars = newPinChars.clone()
             try {
                 val ok = withContext(Dispatchers.IO) {
                     val deviceSecret = app.resolveDeviceSecret()
@@ -219,12 +219,12 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun configureDecoyPasscode(
-        decoyPin: String,
+        decoyPinChars: CharArray,
         onCredentialRequired: (() -> Unit)? = null,
         onComplete: (Boolean) -> Unit
     ) {
         viewModelScope.launch {
-            val decoyChars = decoyPin.toCharArray()
+            val decoyChars = decoyPinChars.clone()
             var deviceSecret: ByteArray? = null
             try {
                 val secret = withContext(Dispatchers.IO) { app.resolveDeviceSecret() }

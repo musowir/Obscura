@@ -75,6 +75,7 @@ import com.obscura.gallery.ui.components.DebugLogsDialog
 import com.obscura.gallery.ui.designsystem.ObscuraIcons
 import com.obscura.gallery.ui.designsystem.ThemeMode
 import com.obscura.gallery.util.LauncherAliasManager
+import com.obscura.gallery.util.ScreenSecurityHelper
 
 /**
  * Grouped Settings detail pages replacing stacked modal dialogs (Audit Sprint D).
@@ -527,6 +528,7 @@ fun SettingsSectionScreen(
         if (showBiometricCoercionWarning) {
             AlertDialog(
                 onDismissRequest = { showBiometricCoercionWarning = false },
+                properties = ScreenSecurityHelper.secureDialogProperties,
                 containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                 title = { Text(stringResource(R.string.settings_biometrics_dialog_title)) },
                 text = {
@@ -566,24 +568,32 @@ fun SettingsSectionScreen(
         if (showChangePasscodeDialog) {
             ChangePasscodeDialog(
                 onDismiss = { showChangePasscodeDialog = false },
-                onConfirm = { oldPin, newPin ->
+                onConfirm = { oldPinChars, newPinChars ->
                     fun submitPasscodeChange() {
                         viewModel.changePasscode(
-                            oldPin = oldPin,
-                            newPin = newPin,
+                            oldPinChars = oldPinChars,
+                            newPinChars = newPinChars,
                             isDecoySession = isDecoy,
                             onCredentialRequired = {
                                 val act = context as? FragmentActivity
                                 if (act != null) {
                                     BiometricAuthHelper.launchDeviceCredentialPrompt(
                                         activity = act,
-                                        onAuthorized = { submitPasscodeChange() }
+                                        onAuthorized = { submitPasscodeChange() },
+                                        onCancelled = {
+                                            SecureMemory.wipe(oldPinChars)
+                                            SecureMemory.wipe(newPinChars)
+                                        }
                                     )
                                 } else {
+                                    SecureMemory.wipe(oldPinChars)
+                                    SecureMemory.wipe(newPinChars)
                                     viewModel.emitStatusMessage("Confirm device screen lock and retry")
                                 }
                             }
                         ) {
+                            SecureMemory.wipe(oldPinChars)
+                            SecureMemory.wipe(newPinChars)
                             showChangePasscodeDialog = false
                         }
                     }
@@ -597,22 +607,27 @@ fun SettingsSectionScreen(
                 biometricsEnabled = isBiometrics,
                 hasConfiguredDecoy = hasConfiguredDecoy,
                 onDismiss = { showDecoyDialog = false },
-                onConfirm = { decoyPin ->
+                onConfirm = { decoyPinChars ->
                     fun submitDecoyConfig() {
                         viewModel.configureDecoyPasscode(
-                            decoyPin = decoyPin,
+                            decoyPinChars = decoyPinChars,
                             onCredentialRequired = {
                                 val act = context as? FragmentActivity
                                 if (act != null) {
                                     BiometricAuthHelper.launchDeviceCredentialPrompt(
                                         activity = act,
-                                        onAuthorized = { submitDecoyConfig() }
+                                        onAuthorized = { submitDecoyConfig() },
+                                        onCancelled = {
+                                            SecureMemory.wipe(decoyPinChars)
+                                        }
                                     )
                                 } else {
+                                    SecureMemory.wipe(decoyPinChars)
                                     viewModel.emitStatusMessage("Confirm device screen lock and retry")
                                 }
                             }
                         ) { ok ->
+                            SecureMemory.wipe(decoyPinChars)
                             if (ok) showDecoyDialog = false
                         }
                     }

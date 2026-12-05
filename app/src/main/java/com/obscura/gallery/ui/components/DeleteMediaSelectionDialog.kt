@@ -16,6 +16,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.obscura.gallery.R
+import com.obscura.gallery.util.ScreenSecurityHelper
 
 /**
  * Shared confirmation dialog offering both soft-delete (Recently deleted) and immediate
@@ -30,6 +31,7 @@ fun DeleteMediaSelectionDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
+        properties = ScreenSecurityHelper.secureDialogProperties,
         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
         title = {
             Text(

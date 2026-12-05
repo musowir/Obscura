@@ -1,5 +1,6 @@
 package com.obscura.gallery.ui.screens.gallery
 
+import com.obscura.gallery.util.ScreenSecurityHelper
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
@@ -707,6 +708,7 @@ fun GalleryScreen(
         }
         AlertDialog(
             onDismissRequest = { showMoveAlbumDialog = false },
+            properties = ScreenSecurityHelper.secureDialogProperties,
             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
             title = { Text("Move to album") },
             text = {

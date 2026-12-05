@@ -7,9 +7,6 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -60,9 +57,6 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -78,10 +72,13 @@ import com.obscura.gallery.data.repository.VaultPreferences
 import com.obscura.gallery.data.repository.VaultRepository
 import com.obscura.gallery.ui.components.ApertureIrisIndicator
 import com.obscura.gallery.ui.components.ApertureState
+import com.obscura.gallery.ui.components.SecurePasscodeInputField
+import com.obscura.gallery.ui.components.rememberSecureSecretInputHandle
 import com.obscura.gallery.ui.designsystem.ControlShape
 import com.obscura.gallery.ui.designsystem.rememberObscuraHaptics
 import com.obscura.gallery.ui.screens.security.BackupRestoreScreen
 import com.obscura.gallery.util.LauncherAliasManager
+import com.obscura.gallery.util.ScreenSecurityHelper
 import com.obscura.gallery.util.SilentIntruderCapture
 import java.security.SecureRandom
 import kotlinx.coroutines.Dispatchers
@@ -139,9 +136,11 @@ fun LockScreen(
     var showKeypad by remember { mutableStateOf(!hasBiometrics) }
     var usePassphraseKeyboard by remember { mutableStateOf(false) }
 
+    ScreenSecurityHelper.EnforceSensitiveWindowContent()
+
     val pinBuffer = remember { CharArray(6) }
     var pinBufferLen by remember { mutableIntStateOf(0) }
-    var passphraseInput by remember { mutableStateOf("") }
+    val passphraseHandle = rememberSecureSecretInputHandle(maxCapacity = 32)
     var setupFirstChars by remember { mutableStateOf<CharArray?>(null) }
     var pendingCredentialRetryChars by remember { mutableStateOf<CharArray?>(null) }
     var isConfirmingSetup by remember { mutableStateOf(false) }
@@ -149,6 +148,7 @@ fun LockScreen(
     DisposableEffect(Unit) {
         onDispose {
             SecureMemory.wipe(pinBuffer)
+            passphraseHandle.clear()
             setupFirstChars?.let { SecureMemory.wipe(it) }
             setupFirstChars = null
             pendingCredentialRetryChars?.let { SecureMemory.wipe(it) }
@@ -229,7 +229,7 @@ fun LockScreen(
             errorMessage = null
             SecureMemory.wipe(pinBuffer)
             pinBufferLen = 0
-            passphraseInput = ""
+            passphraseHandle.clear()
             isProcessing = false
         }
     }
@@ -260,7 +260,7 @@ fun LockScreen(
                     isConfirmingSetup = true
                     SecureMemory.wipe(pinBuffer)
                     pinBufferLen = 0
-                    passphraseInput = ""
+                    passphraseHandle.clear()
                     isProcessing = false
                 } else {
                     val firstChars = setupFirstChars
@@ -344,7 +344,7 @@ fun LockScreen(
                         SecureMemory.wipe(pinChars)
                         SecureMemory.wipe(pinBuffer)
                         pinBufferLen = 0
-                        passphraseInput = ""
+                        passphraseHandle.clear()
 
                         if (unlockRes is VaultContainerManager.UnlockResult.Success) {
                             val vmkCopyForBio = unlockRes.vmk.clone()
@@ -382,7 +382,7 @@ fun LockScreen(
                     isProcessing = false
                     SecureMemory.wipe(pinBuffer)
                     pinBufferLen = 0
-                    passphraseInput = ""
+                    passphraseHandle.clear()
                     return@launch
                 }
 
@@ -422,21 +422,21 @@ fun LockScreen(
                     SecureMemory.wipe(pinChars)
                     SecureMemory.wipe(pinBuffer)
                     pinBufferLen = 0
-                    passphraseInput = ""
+                    passphraseHandle.clear()
                     triggerError(e.message ?: "Not enough free memory to unlock right now. Close background apps and try again.")
                     return@launch
                 } catch (_: OutOfMemoryError) {
                     SecureMemory.wipe(pinChars)
                     SecureMemory.wipe(pinBuffer)
                     pinBufferLen = 0
-                    passphraseInput = ""
+                    passphraseHandle.clear()
                     triggerError("Not enough free memory to unlock right now. Close background apps and try again.")
                     return@launch
                 } catch (_: KeystoreManager.VaultKeyLostException) {
                     SecureMemory.wipe(pinChars)
                     SecureMemory.wipe(pinBuffer)
                     pinBufferLen = 0
-                    passphraseInput = ""
+                    passphraseHandle.clear()
                     isDeviceSecretKeyLost = true
                     isVaultKeyLost = true
                     isProcessing = false
@@ -445,7 +445,7 @@ fun LockScreen(
                 SecureMemory.wipe(pinChars)
                 SecureMemory.wipe(pinBuffer)
                 pinBufferLen = 0
-                passphraseInput = ""
+                passphraseHandle.clear()
 
                 when (result) {
                     is VaultContainerManager.UnlockResult.Success -> {
@@ -635,7 +635,7 @@ fun LockScreen(
             ) {
                 // Signature Aperture / Disguised Alias Hero Indicator
                 ApertureIrisIndicator(
-                    digitsCount = if (usePassphraseKeyboard) passphraseInput.length.coerceAtMost(6) else pinBufferLen,
+                    digitsCount = if (usePassphraseKeyboard) passphraseHandle.length.coerceAtMost(6) else pinBufferLen,
                     state = apertureState,
                     aliasOption = activeAlias
                 )
@@ -693,36 +693,26 @@ fun LockScreen(
                             .offset { IntOffset(shakeOffset.value.roundToInt(), 0) },
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        OutlinedTextField(
-                            value = passphraseInput,
-                            onValueChange = { if (!isProcessing && it.length <= 32) passphraseInput = it },
-                            label = { Text("Passphrase (6+ characters)") },
-                            visualTransformation = PasswordVisualTransformation(),
-                            singleLine = true,
-                            shape = ControlShape,
-                            keyboardOptions = KeyboardOptions(
-                                keyboardType = KeyboardType.Password,
-                                imeAction = ImeAction.Done
-                            ),
-                            keyboardActions = KeyboardActions(
-                                onDone = {
-                                    if (passphraseInput.length >= 6 && !isProcessing) {
-                                        val chars = passphraseInput.toCharArray()
-                                        passphraseInput = ""
-                                        processAttempt(chars)
-                                    }
+                        SecurePasscodeInputField(
+                            handle = passphraseHandle,
+                            label = "Passphrase (6+ characters)",
+                            enabled = !isProcessing,
+                            onDone = {
+                                if (passphraseHandle.length >= 6 && !isProcessing) {
+                                    val chars = passphraseHandle.extractChars()
+                                    passphraseHandle.clear()
+                                    processAttempt(chars)
                                 }
-                            ),
-                            modifier = Modifier.fillMaxWidth()
+                            }
                         )
                         Spacer(modifier = Modifier.height(14.dp))
                         Button(
                             onClick = {
-                                val chars = passphraseInput.toCharArray()
-                                passphraseInput = ""
+                                val chars = passphraseHandle.extractChars()
+                                passphraseHandle.clear()
                                 processAttempt(chars)
                             },
-                            enabled = passphraseInput.length >= 6 && !isProcessing,
+                            enabled = passphraseHandle.length >= 6 && !isProcessing,
                             shape = ControlShape,
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -813,7 +803,7 @@ fun LockScreen(
                     onClick = {
                         SecureMemory.wipe(pinBuffer)
                         pinBufferLen = 0
-                        passphraseInput = ""
+                        passphraseHandle.clear()
                         usePassphraseKeyboard = !usePassphraseKeyboard
                     },
                     enabled = !isProcessing

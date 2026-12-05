@@ -84,6 +84,7 @@ import com.obscura.gallery.data.repository.VaultRepository
 import com.obscura.gallery.ui.components.ApertureSpinner
 import com.obscura.gallery.ui.designsystem.ControlShape
 import com.obscura.gallery.ui.designsystem.TabularFigures
+import com.obscura.gallery.util.ScreenSecurityHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -604,6 +605,7 @@ fun PhotoEditorScreen(
     if (showSaveDialog) {
         AlertDialog(
             onDismissRequest = { if (!isSaving) showSaveDialog = false },
+            properties = ScreenSecurityHelper.secureDialogProperties,
             title = { Text("Save edited photo") },
             text = {
                 Text("Edits are rendered and encrypted directly in RAM without creating plaintext cache files.")

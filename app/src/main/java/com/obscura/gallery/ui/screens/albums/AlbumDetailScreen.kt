@@ -1,5 +1,6 @@
 package com.obscura.gallery.ui.screens.albums
 
+import com.obscura.gallery.util.ScreenSecurityHelper
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
@@ -562,6 +563,7 @@ fun AlbumDetailScreen(
     if (showRenameDialog) {
         AlertDialog(
             onDismissRequest = { showRenameDialog = false },
+            properties = ScreenSecurityHelper.secureDialogProperties,
             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
             title = { Text("Rename album", fontWeight = FontWeight.SemiBold) },
             text = {
@@ -623,6 +625,7 @@ fun AlbumDetailScreen(
         }
         AlertDialog(
             onDismissRequest = { showMoveAlbumDialog = false },
+            properties = ScreenSecurityHelper.secureDialogProperties,
             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
             title = { Text("Move to album") },
             text = {
@@ -665,6 +668,7 @@ fun AlbumDetailScreen(
     if (showDeleteConfirm) {
         AlertDialog(
             onDismissRequest = { showDeleteConfirm = false },
+            properties = ScreenSecurityHelper.secureDialogProperties,
             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
             title = { Text("Delete album?") },
             text = {
@@ -696,6 +700,7 @@ fun AlbumDetailScreen(
     if (showEmptyTrashConfirm) {
         AlertDialog(
             onDismissRequest = { showEmptyTrashConfirm = false },
+            properties = ScreenSecurityHelper.secureDialogProperties,
             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
             title = { Text("Delete all items forever?") },
             text = {

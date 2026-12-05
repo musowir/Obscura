@@ -2,6 +2,7 @@ package com.obscura.gallery.ui.screens.security
 
 import android.graphics.Bitmap
 import com.obscura.gallery.util.ImageOrientationUtil
+import com.obscura.gallery.util.ScreenSecurityHelper
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -265,6 +266,7 @@ fun IntruderLogsScreen(
             }
             AlertDialog(
                 onDismissRequest = { selectedEvent = null },
+                properties = ScreenSecurityHelper.secureDialogProperties,
                 containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                 title = {
                     Text(
@@ -310,6 +312,7 @@ fun IntruderLogsScreen(
         if (showClearConfirm) {
             AlertDialog(
                 onDismissRequest = { showClearConfirm = false },
+                properties = ScreenSecurityHelper.secureDialogProperties,
                 containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                 title = { Text("Clear break-in log?") },
                 text = { Text("All sealed break-in records and images will be permanently removed.") },

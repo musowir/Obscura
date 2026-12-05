@@ -1,5 +1,6 @@
 package com.obscura.gallery.ui.screens.viewer
 
+import com.obscura.gallery.util.ScreenSecurityHelper
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.BitmapRegionDecoder
@@ -633,6 +634,7 @@ fun MediaViewerScreen(
                 }
                 AlertDialog(
                     onDismissRequest = { showAlbumPicker = false },
+                    properties = ScreenSecurityHelper.secureDialogProperties,
                     containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                     title = {
                         Text(
@@ -723,6 +725,7 @@ fun MediaViewerScreen(
                 }
                 AlertDialog(
                     onDismissRequest = { showDeleteConfirm = false },
+                    properties = ScreenSecurityHelper.secureDialogProperties,
                     containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                     title = {
                         Text(

@@ -86,8 +86,11 @@ import com.obscura.gallery.core.keystore.KeystoreManager
 import com.obscura.gallery.crypto.SecureMemory
 import com.obscura.gallery.data.model.VaultSession
 import com.obscura.gallery.ui.components.ApertureSpinner
+import com.obscura.gallery.ui.components.SecurePasscodeInputField
+import com.obscura.gallery.ui.components.rememberSecureSecretInputHandle
 import com.obscura.gallery.ui.designsystem.ControlShape
 import com.obscura.gallery.util.QrCodeGenerator
+import com.obscura.gallery.util.ScreenSecurityHelper
 import java.io.FileOutputStream
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -112,6 +115,7 @@ fun BackupRestoreScreen(
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
     val isUnlocked by VaultSession.isUnlocked.collectAsState()
+    ScreenSecurityHelper.EnforceSensitiveWindowContent()
 
     // Backup export state
     var pendingRecoveryKey by remember { mutableStateOf<String?>(null) }
@@ -140,7 +144,7 @@ fun BackupRestoreScreen(
     // Restore state
     var selectedRestoreUri by remember { mutableStateOf<Uri?>(null) }
     var restoreKeyInput by remember { mutableStateOf("") }
-    var restoreNewPasscode by remember { mutableStateOf("") }
+    val restorePasscodeHandle = rememberSecureSecretInputHandle(maxCapacity = 32)
     var restoreError by remember { mutableStateOf<String?>(null) }
     var isRestoring by remember { mutableStateOf(false) }
 
@@ -479,12 +483,10 @@ fun BackupRestoreScreen(
 
                     Spacer(modifier = Modifier.height(10.dp))
 
-                    OutlinedTextField(
-                        value = restoreNewPasscode,
-                        onValueChange = { if (it.length <= 16) restoreNewPasscode = it },
-                        label = { Text("New vault passcode (6+ characters)") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
+                    SecurePasscodeInputField(
+                        handle = restorePasscodeHandle,
+                        label = "New vault passcode (6+ characters)",
+                        enabled = !isRestoring
                     )
 
                     if (restoreError != null) {
@@ -506,7 +508,7 @@ fun BackupRestoreScreen(
                                 return@Button
                             }
                             fun runRestore() {
-                                val pinChars = restoreNewPasscode.toCharArray()
+                                val pinChars = restorePasscodeHandle.extractChars()
                                 val policy = PasscodePolicy.validate(pinChars)
                                 if (!policy.isValid) {
                                     SecureMemory.wipe(pinChars)
@@ -557,7 +559,7 @@ fun BackupRestoreScreen(
                                         VaultSession.unlock(restoredVmk, isDecoy = false)
                                         app.repository.loadCatalog(isDecoy = false)
                                         restoreKeyInput = ""
-                                        restoreNewPasscode = ""
+                                        restorePasscodeHandle.clear()
                                         onRestoredAndUnlocked()
                                     } catch (_: KeystoreManager.DeviceCredentialRequiredException) {
                                         val act = context as? FragmentActivity
@@ -604,6 +606,7 @@ fun BackupRestoreScreen(
     if (showDiscardKeyPrompt) {
         AlertDialog(
             onDismissRequest = { showDiscardKeyPrompt = false },
+            properties = ScreenSecurityHelper.secureDialogProperties,
             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
             title = { Text("Discard unverified recovery key?") },
             text = {

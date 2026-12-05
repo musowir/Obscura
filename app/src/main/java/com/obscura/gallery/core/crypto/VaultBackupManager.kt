@@ -53,6 +53,38 @@ object VaultBackupManager {
         }
     }
 
+    data class RecoveryKeyVerificationChallenge(
+        val firstIndex: Int,
+        val secondIndex: Int
+    ) {
+        fun firstLabel(): String = "Block ${firstIndex + 1}"
+        fun secondLabel(): String = "Block ${secondIndex + 1}"
+    }
+
+    /**
+     * Builds a deterministic partial-key re-entry challenge (first and last 4-char blocks)
+     * so the user must prove they saved the key offline before leaving or exporting (A4).
+     */
+    fun createVerificationChallenge(): RecoveryKeyVerificationChallenge {
+        return RecoveryKeyVerificationChallenge(firstIndex = 0, secondIndex = 15)
+    }
+
+    fun verifyChallengeResponses(
+        formattedKey: String,
+        firstResponse: String,
+        secondResponse: String,
+        challenge: RecoveryKeyVerificationChallenge = createVerificationChallenge()
+    ): Boolean {
+        val groups = formattedKey.trim().split("-")
+        if (groups.size != 16) return false
+        if (challenge.firstIndex !in groups.indices || challenge.secondIndex !in groups.indices) return false
+        val expectedFirst = groups[challenge.firstIndex].uppercase()
+        val expectedSecond = groups[challenge.secondIndex].uppercase()
+        val normFirst = firstResponse.replace("-", "").replace(" ", "").trim().uppercase()
+        val normSecond = secondResponse.replace("-", "").replace(" ", "").trim().uppercase()
+        return expectedFirst == normFirst && expectedSecond == normSecond
+    }
+
     /**
      * Parses a user-entered formatted recovery key (ignoring hyphens/spaces/case) back to 32 raw bytes.
      */
@@ -119,7 +151,7 @@ object VaultBackupManager {
             val dbRoot = File(vaultDir, VaultContainerManager.DB_DIR_NAME)
             if (dbRoot.exists()) {
                 dbRoot.listFiles()
-                    ?.filter { it.isFile && !it.name.endsWith(".tmp") }
+                    ?.filter { it.isFile && !it.name.endsWith(".tmp") && !it.name.endsWith("-shm") }
                     ?.forEach { dbFile ->
                         writeArchiveEntry(archiveOut, "$ENTRY_DB_PREFIX${dbFile.name}", dbFile.length()) { out ->
                             FileInputStream(dbFile).use { it.copyTo(out) }
@@ -233,9 +265,18 @@ object VaultBackupManager {
                     entryName.startsWith(ENTRY_DB_PREFIX) -> {
                         val rel = entryName.removePrefix(ENTRY_DB_PREFIX)
                         require(!rel.contains("..") && !rel.contains("/")) { "Invalid db path in backup" }
-                        val destDb = File(dbRoot, rel)
-                        FileOutputStream(destDb).use { out ->
-                            copyExactBytes(archiveIn, out, payloadLen, buffer)
+                        if (rel.endsWith("-shm")) {
+                            var rem = payloadLen
+                            while (rem > 0) {
+                                val toRead = minOf(rem, buffer.size.toLong()).toInt()
+                                archiveIn.readFully(buffer, 0, toRead)
+                                rem -= toRead
+                            }
+                        } else {
+                            val destDb = File(dbRoot, rel)
+                            FileOutputStream(destDb).use { out ->
+                                copyExactBytes(archiveIn, out, payloadLen, buffer)
+                            }
                         }
                     }
                     entryName.startsWith(ENTRY_BLOB_PREFIX) -> {

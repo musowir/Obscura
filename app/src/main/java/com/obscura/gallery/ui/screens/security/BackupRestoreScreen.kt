@@ -1,24 +1,20 @@
 package com.obscura.gallery.ui.screens.security
 
-import android.content.ClipData
-import android.content.ClipDescription
-import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Paint
 import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
 import android.net.Uri
-import android.os.Build
 import android.os.Bundle
 import android.os.CancellationSignal
 import android.os.ParcelFileDescriptor
-import android.os.PersistableBundle
 import android.print.PageRange
 import android.print.PrintAttributes
 import android.print.PrintDocumentAdapter
 import android.print.PrintDocumentInfo
 import android.print.PrintManager
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -39,13 +35,14 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Print
 import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.Restore
 import com.obscura.gallery.ui.designsystem.ObscuraIcons
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
@@ -58,6 +55,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -92,7 +90,6 @@ import com.obscura.gallery.ui.designsystem.ControlShape
 import com.obscura.gallery.util.QrCodeGenerator
 import java.io.FileOutputStream
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.security.SecureRandom
@@ -118,8 +115,27 @@ fun BackupRestoreScreen(
 
     // Backup export state
     var pendingRecoveryKey by remember { mutableStateOf<String?>(null) }
+    var challengeFirstInput by remember { mutableStateOf("") }
+    var challengeLastInput by remember { mutableStateOf("") }
     var confirmedKeySaved by remember { mutableStateOf(false) }
+    var showDiscardKeyPrompt by remember { mutableStateOf(false) }
     var isExporting by remember { mutableStateOf(false) }
+    val challenge = remember { VaultBackupManager.createVerificationChallenge() }
+    val challengeVerified = pendingRecoveryKey?.let { key ->
+        VaultBackupManager.verifyChallengeResponses(key, challengeFirstInput, challengeLastInput, challenge)
+    } ?: false
+
+    fun attemptLeaveScreen() {
+        if (pendingRecoveryKey != null && !challengeVerified) {
+            showDiscardKeyPrompt = true
+        } else {
+            onBack()
+        }
+    }
+
+    BackHandler(enabled = pendingRecoveryKey != null && !challengeVerified) {
+        showDiscardKeyPrompt = true
+    }
 
     // Restore state
     var selectedRestoreUri by remember { mutableStateOf<Uri?>(null) }
@@ -127,6 +143,28 @@ fun BackupRestoreScreen(
     var restoreNewPasscode by remember { mutableStateOf("") }
     var restoreError by remember { mutableStateOf<String?>(null) }
     var isRestoring by remember { mutableStateOf(false) }
+
+    val saveQrImageLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("image/png")
+    ) { destUri ->
+        VaultSession.isPickerActive = false
+        val key = pendingRecoveryKey
+        if (destUri != null && key != null) {
+            scope.launch {
+                val ok = withContext(Dispatchers.IO) {
+                    try {
+                        val bmp = QrCodeGenerator.generateBitmap(key, pixelsPerModule = 12, quietZoneModules = 4)
+                        context.contentResolver.openOutputStream(destUri)?.use { out ->
+                            bmp.compress(Bitmap.CompressFormat.PNG, 100, out)
+                        } == true
+                    } catch (_: Throwable) {
+                        false
+                    }
+                }
+                snackbarHostState.showSnackbar(if (ok) "Recovery QR saved as PNG" else "Could not save QR image")
+            }
+        }
+    }
 
     val exportBackupLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/octet-stream")
@@ -138,9 +176,11 @@ fun BackupRestoreScreen(
                 isExporting = true
                 val res = app.repository.exportEncryptedBackupToUri(destUri, key)
                 isExporting = false
-                pendingRecoveryKey = null
-                confirmedKeySaved = false
                 if (res.isSuccess) {
+                    pendingRecoveryKey = null
+                    challengeFirstInput = ""
+                    challengeLastInput = ""
+                    confirmedKeySaved = false
                     snackbarHostState.showSnackbar("Backup saved with ${res.getOrNull()} encrypted items")
                 } else {
                     snackbarHostState.showSnackbar("Backup failed: ${res.exceptionOrNull()?.message ?: "unknown error"}")
@@ -171,7 +211,7 @@ fun BackupRestoreScreen(
                         .padding(horizontal = 8.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    IconButton(onClick = onBack) {
+                    IconButton(onClick = ::attemptLeaveScreen) {
                         Icon(
                             imageVector = ObscuraIcons.ArrowBack,
                             contentDescription = stringResource(R.string.nav_back),
@@ -233,6 +273,8 @@ fun BackupRestoreScreen(
                             Button(
                                 onClick = {
                                     pendingRecoveryKey = VaultBackupManager.generateRecoveryKeyDisplay()
+                                    challengeFirstInput = ""
+                                    challengeLastInput = ""
                                     confirmedKeySaved = false
                                 },
                                 enabled = !isExporting,
@@ -302,32 +344,44 @@ fun BackupRestoreScreen(
                                         }
                                         OutlinedButton(
                                             onClick = {
-                                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                                val clip = ClipData.newPlainText("Recovery key", recoveryKey)
-                                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                                                    clip.description.extras = PersistableBundle().apply {
-                                                        putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
-                                                    }
-                                                }
-                                                if (cm != null) {
-                                                    cm.setPrimaryClip(clip)
-                                                }
-                                                scope.launch {
-                                                    snackbarHostState.showSnackbar("Copied as sensitive clipboard item (clears in 45s)")
-                                                    delay(45_000L)
-                                                    cm?.clearPrimaryClip()
-                                                }
+                                                VaultSession.isPickerActive = true
+                                                saveQrImageLauncher.launch("obscura_recovery_qr_${System.currentTimeMillis()}.png")
                                             }
                                         ) {
-                                            Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Icon(Icons.Rounded.Image, contentDescription = null, modifier = Modifier.size(16.dp))
                                             Spacer(modifier = Modifier.width(6.dp))
-                                            Text("Copy key")
+                                            Text("Save QR")
                                         }
                                     }
                                 }
                             }
 
                             Spacer(modifier = Modifier.height(12.dp))
+
+                            Text(
+                                text = "Re-enter ${challenge.firstLabel()} and ${challenge.secondLabel()} to confirm your copy before exporting:",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedTextField(
+                                    value = challengeFirstInput,
+                                    onValueChange = { if (it.length <= 4) challengeFirstInput = it.uppercase() },
+                                    label = { Text(challenge.firstLabel()) },
+                                    singleLine = true,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                OutlinedTextField(
+                                    value = challengeLastInput,
+                                    onValueChange = { if (it.length <= 4) challengeLastInput = it.uppercase() },
+                                    label = { Text(challenge.secondLabel()) },
+                                    singleLine = true,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+
+                            Spacer(modifier = Modifier.height(10.dp))
 
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Checkbox(
@@ -349,7 +403,7 @@ fun BackupRestoreScreen(
                                     VaultSession.isPickerActive = true
                                     exportBackupLauncher.launch("obscura_backup_${System.currentTimeMillis()}.obs")
                                 },
-                                enabled = confirmedKeySaved && !isExporting,
+                                enabled = confirmedKeySaved && challengeVerified && !isExporting,
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 if (isExporting) {
@@ -545,6 +599,36 @@ fun BackupRestoreScreen(
                 }
             }
         }
+    }
+
+    if (showDiscardKeyPrompt) {
+        AlertDialog(
+            onDismissRequest = { showDiscardKeyPrompt = false },
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            title = { Text("Discard unverified recovery key?") },
+            text = {
+                Text("Re-enter ${challenge.firstLabel()} and ${challenge.secondLabel()} to verify your key before leaving, or discard this unused key.")
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showDiscardKeyPrompt = false
+                        pendingRecoveryKey = null
+                        challengeFirstInput = ""
+                        challengeLastInput = ""
+                        confirmedKeySaved = false
+                        onBack()
+                    }
+                ) {
+                    Text("Discard & leave", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDiscardKeyPrompt = false }) {
+                    Text("Stay & verify")
+                }
+            }
+        )
     }
 }
 

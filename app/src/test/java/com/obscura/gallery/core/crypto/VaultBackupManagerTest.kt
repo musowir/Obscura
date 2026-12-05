@@ -183,4 +183,111 @@ class VaultBackupManagerTest {
         assertTrue(restoredCatalog.contains("album-trips"))
         assertTrue(restoredAlbums.contains("Trips"))
     }
+
+    @Test
+    fun partialRecoveryKeyChallengeVerifiesFirstAndLastBlocks() {
+        val key = VaultBackupManager.generateRecoveryKeyDisplay()
+        val parts = key.split("-")
+        assertEquals(16, parts.size)
+
+        val challenge = VaultBackupManager.createVerificationChallenge()
+        assertTrue(
+            VaultBackupManager.verifyChallengeResponses(
+                formattedKey = key,
+                firstResponse = parts[challenge.firstIndex].lowercase(),
+                secondResponse = " ${parts[challenge.secondIndex]} ",
+                challenge = challenge
+            )
+        )
+        assertFalse(
+            VaultBackupManager.verifyChallengeResponses(
+                formattedKey = key,
+                firstResponse = "0000",
+                secondResponse = parts[challenge.secondIndex],
+                challenge = challenge
+            )
+        )
+    }
+
+    @Test
+    fun lossless200ItemBackupWipeAndCleanRestorePreservesBlobsKeysAndStates() {
+        val sourceRoot = tempFolder.newFolder("src_200")
+        val manager = VaultContainerManager(sourceRoot)
+        val pin = "827364".toCharArray()
+        manager.initializeVaults(pin, "192837".toCharArray(), params = fastParams)
+        val unlock = manager.unlock(pin) as VaultContainerManager.UnlockResult.Success
+        val vmk = unlock.vmk.clone()
+        val primaryDir = manager.getVaultDir(isPrimary = true)
+        val subkeys = KeyHierarchy.deriveSubkeys(vmk)
+        val blobStore = BlobStore(File(primaryDir, VaultContainerManager.BLOBS_DIR_NAME))
+
+        val expectedWrapped = mutableMapOf<String, ByteArray>()
+        val expectedPlain = mutableMapOf<String, ByteArray>()
+        val catalogEntries = StringBuilder("[")
+        for (i in 0 until 200) {
+            val id = "item-$i"
+            val blobId = "blob_%04d".format(i)
+            val fileKey = KeyHierarchy.generateFileKey()
+            expectedWrapped[id] = KeyHierarchy.wrapFileKey(subkeys.blobWrapKey, fileKey, id).toByteArray()
+            val payload = "MIXED_ITEM_${i}_${if (i % 4 == 0) "VIDEO" else "IMAGE"}".toByteArray()
+            expectedPlain[id] = payload
+            blobStore.writeBlob(blobId, ByteArrayInputStream(payload), fileKey, id)
+            val isFav = (i % 5 == 0)
+            val isTrashed = (i % 10 == 0)
+            val albumId = if (i % 3 == 0) "album-a" else "album-b"
+            if (i > 0) catalogEntries.append(",")
+            catalogEntries.append(
+                """{"id":"$id","blobFileName":"$blobId","isFavorite":$isFav,"albumId":"$albumId","deletedAt":${if (isTrashed) 1700000000000L else "null"},"tags":["tag$i"]}"""
+            )
+        }
+        catalogEntries.append("]")
+
+        File(primaryDir, "catalog.enc").outputStream().use { raw ->
+            StreamingContainerV2.createEncryptingStream(raw, subkeys.sqlCipherPassphrase, "obscura:catalog-snapshot:v2").use {
+                it.write(catalogEntries.toString().toByteArray(Charsets.UTF_8))
+            }
+        }
+
+        val recoveryKey = VaultBackupManager.generateRecoveryKeyDisplay()
+        val backupOut = ByteArrayOutputStream()
+        val count = VaultBackupManager.exportEncryptedBackup(primaryDir, vmk, recoveryKey, backupOut)
+        assertEquals(200, count)
+
+        // Wipe source app data completely before clean-install restore
+        assertTrue(sourceRoot.deleteRecursively())
+
+        val cleanRoot = tempFolder.newFolder("clean_200")
+        val cleanManager = VaultContainerManager(cleanRoot)
+        val cleanDir = cleanManager.getVaultDir(isPrimary = true)
+        val restoredVmk = VaultBackupManager.restoreEncryptedBackup(
+            backupIn = ByteArrayInputStream(backupOut.toByteArray()),
+            recoveryKeyFormatted = recoveryKey,
+            targetVaultDir = cleanDir,
+            newPasscode = "948372".toCharArray(),
+            params = fastParams
+        )
+        assertArrayEquals(vmk, restoredVmk)
+
+        val restoredSubkeys = KeyHierarchy.deriveSubkeys(restoredVmk)
+        val restoredStore = BlobStore(File(cleanDir, VaultContainerManager.BLOBS_DIR_NAME))
+        for (i in 0 until 200) {
+            val id = "item-$i"
+            val blobId = "blob_%04d".format(i)
+            val unwrappedKey = KeyHierarchy.unwrapFileKey(
+                restoredSubkeys.blobWrapKey,
+                KeyHierarchy.WrappedFileKey.fromByteArray(expectedWrapped[id]!!),
+                id
+            )
+            val expected = expectedPlain[id]!!
+            val actual = restoredStore.openDecryptingStream(blobId, unwrappedKey, id).use { it.readBytes() }
+            assertArrayEquals("Decrypted bytes mismatch on $id", expected, actual.copyOfRange(0, expected.size))
+        }
+        val restoredCatalog = File(cleanDir, "catalog.enc").inputStream().use { raw ->
+            StreamingContainerV2.createDecryptingStream(raw, restoredSubkeys.sqlCipherPassphrase, "obscura:catalog-snapshot:v2")
+                .bufferedReader(Charsets.UTF_8)
+                .readText()
+        }
+        assertTrue(restoredCatalog.contains("\"id\":\"item-199\""))
+        assertTrue(restoredCatalog.contains("\"deletedAt\":1700000000000"))
+    }
 }

@@ -21,6 +21,8 @@ import com.obscura.gallery.data.model.VaultSession
 import com.obscura.gallery.util.DebugLogger
 import com.obscura.gallery.util.LauncherAliasManager
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.withContext
 import java.io.InputStream
 import java.util.UUID
@@ -90,6 +92,24 @@ object ImportProgressStateCodec {
 
     fun formatInterruptedMessage(importedCount: Int, totalCount: Int): String =
         "$importedCount of $totalCount imported, reselect the remaining"
+}
+
+/**
+ * Observes a non-completing WorkInfo stream until a terminal emission without hanging in
+ * `takeWhile` waiting for an extra post-terminal emission that WorkManager never sends.
+ */
+object ImportWorkObserver {
+    suspend fun <T> awaitTerminal(
+        stream: Flow<T?>,
+        onUpdate: (T) -> Unit,
+        isTerminal: (T) -> Boolean
+    ) {
+        stream.firstOrNull { item ->
+            if (item == null) return@firstOrNull true
+            onUpdate(item)
+            isTerminal(item)
+        }
+    }
 }
 
 /**

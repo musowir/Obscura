@@ -17,6 +17,7 @@ import com.obscura.gallery.data.repository.VaultRepository
 import com.obscura.gallery.util.DebugLogger
 import com.obscura.gallery.workers.ImportBatchRegistry
 import com.obscura.gallery.workers.ImportProgressStateCodec
+import com.obscura.gallery.workers.ImportWorkObserver
 import com.obscura.gallery.workers.MediaImportWorker
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -25,7 +26,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.flow.takeWhile
 import kotlinx.coroutines.launch
 import java.io.ByteArrayInputStream
 import java.io.File
@@ -224,20 +224,17 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
 
         app.appScope.launch {
             try {
-                var finishedObserved = false
-                workManager.getWorkInfoByIdFlow(workRequest.id)
-                    .takeWhile { info -> !finishedObserved && info != null }
-                    .collect { info ->
-                        if (info == null) return@collect
+                ImportWorkObserver.awaitTerminal(
+                    stream = workManager.getWorkInfoByIdFlow(workRequest.id),
+                    onUpdate = { info ->
                         val cur = info.progress.getInt(MediaImportWorker.KEY_CURRENT, 0)
                         val tot = info.progress.getInt(MediaImportWorker.KEY_TOTAL, uris.size)
                         if (cur > 0) {
                             _importProgress.value = cur to tot
                         }
-                        if (info.state.isFinished) {
-                            finishedObserved = true
-                        }
-                    }
+                    },
+                    isTerminal = { info -> info.state.isFinished }
+                )
             } finally {
                 _isImporting.value = false
                 _importProgress.value = null

@@ -73,6 +73,9 @@ class VaultRepository(private val context: Context) {
         snapshotsDir = File(activeVaultDir, "snapshots")
     )
 
+    private val catalogLock = Any()
+
+    @Volatile
     private var catalogDb: CatalogDatabase? = null
 
     val intruderSealDir: File
@@ -130,10 +133,12 @@ class VaultRepository(private val context: Context) {
         }
 
         // Switch active storage targets atomically
-        try {
-            catalogDb?.close()
-        } catch (_: Exception) {}
-        catalogDb = null
+        synchronized(catalogLock) {
+            try {
+                catalogDb?.close()
+            } catch (_: Exception) {}
+            catalogDb = null
+        }
         thumbnailCache.evictAll()
         _recoveryRequired.value = null
 
@@ -162,16 +167,7 @@ class VaultRepository(private val context: Context) {
         }
 
         try {
-            when (val result = recoveryManager.openOrRecover(passphrase)) {
-                is CatalogRecoveryManager.OpenResult.Success -> {
-                    catalogDb = result.database
-                    DebugLogger.i("VaultRepo", "Catalog database opened for ${vaultDir.name}")
-                }
-                is CatalogRecoveryManager.OpenResult.RecoveryRequired -> {
-                    _recoveryRequired.value = result.errorMessage
-                    DebugLogger.e("VaultRepo", "Catalog database recovery required: ${result.errorMessage}")
-                }
-            }
+            openCatalogWithPassphrase(vaultDir, passphrase, "Catalog database opened")
 
             // Auto-purge expired tombstones (> 30 days old)
             val thirtyDaysAgo = System.currentTimeMillis() - (30L * 24 * 60 * 60 * 1000)
@@ -851,8 +847,56 @@ class VaultRepository(private val context: Context) {
         return item
     }
 
+    private fun openCatalogWithPassphrase(
+        vaultDir: File,
+        passphrase: ByteArray?,
+        logAction: String
+    ): CatalogDatabase? {
+        return try {
+            synchronized(catalogLock) {
+                when (val result = recoveryManager.openOrRecover(passphrase)) {
+                    is CatalogRecoveryManager.OpenResult.Success -> {
+                        catalogDb = result.database
+                        DebugLogger.i("VaultRepo", "$logAction for ${vaultDir.name}")
+                        result.database
+                    }
+                    is CatalogRecoveryManager.OpenResult.RecoveryRequired -> {
+                        _recoveryRequired.value = result.errorMessage
+                        DebugLogger.e("VaultRepo", "Catalog database recovery required: ${result.errorMessage}")
+                        null
+                    }
+                }
+            }
+        } finally {
+            passphrase?.let { SecureMemory.wipe(it) }
+        }
+    }
+
+    private fun ensureCatalogOpen(): CatalogDatabase? {
+        catalogDb?.let { return it }
+        if (!VaultSessionManager.isUnlocked.value || _recoveryRequired.value != null) {
+            return null
+        }
+        val material = VaultSessionManager.keyMaterial ?: return null
+        if (!material.isAlive) return null
+        synchronized(catalogLock) {
+            catalogDb?.let { return it }
+            if (!VaultSessionManager.isUnlocked.value || _recoveryRequired.value != null || !material.isAlive) {
+                return null
+            }
+            val vaultDir = containerManager.getVaultDir(isPrimary = !VaultSessionManager.isDecoyMode.value)
+            activeVaultDir = vaultDir
+            recoveryManager = CatalogRecoveryManager(
+                dbDir = File(vaultDir, VaultContainerManager.DB_DIR_NAME),
+                snapshotsDir = File(vaultDir, "snapshots")
+            )
+            val passphrase = material.withSqlCipherPassphrase { it.clone() }
+            return openCatalogWithPassphrase(vaultDir, passphrase, "Reopened catalog database on demand")
+        }
+    }
+
     private fun persistImportedMedia(item: EncryptedMedia, thumbBitmap: Bitmap) {
-        val db = catalogDb ?: run {
+        val db = ensureCatalogOpen() ?: run {
             mediaWrappedKeys.remove(item.id)
             blobStore.cryptoErase(item.blobFileName, null)
             throw IllegalStateException("Catalog database unavailable; rolled back blob to prevent orphan")
@@ -1704,6 +1748,14 @@ class VaultRepository(private val context: Context) {
         return deleted
     }
 
+    /**
+     * Releases decoded thumbnail bitmaps under UI-hidden memory pressure without tearing down
+     * the open catalog database or session key caches while the vault remains unlocked.
+     */
+    fun evictThumbnailCache() {
+        thumbnailCache.evictAll()
+    }
+
     fun purgeMemoryCache() {
         thumbnailCache.evictAll()
         for ((_, key) in perFileKeys) {
@@ -1714,10 +1766,12 @@ class VaultRepository(private val context: Context) {
         _mediaList.value = emptyList()
         _recentlyDeletedList.value = emptyList()
         _albums.value = emptyList()
-        try {
-            catalogDb?.close()
-        } catch (_: Exception) {}
-        catalogDb = null
+        synchronized(catalogLock) {
+            try {
+                catalogDb?.close()
+            } catch (_: Exception) {}
+            catalogDb = null
+        }
     }
 
     private fun calculateInSampleSize(options: BitmapFactory.Options, reqWidth: Int, reqHeight: Int): Int {

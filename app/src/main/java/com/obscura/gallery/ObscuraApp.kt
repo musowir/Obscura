@@ -212,9 +212,11 @@ class ObscuraApp : Application(), Application.ActivityLifecycleCallbacks {
 
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        if (level >= TRIM_MEMORY_UI_HIDDEN) {
-            repository.purgeMemoryCache()
-        }
+        VaultSessionManager.onTrimMemory(
+            uiHiddenOrHigher = level >= TRIM_MEMORY_UI_HIDDEN,
+            evictVolatileUiCaches = { repository.evictThumbnailCache() },
+            purgeLockedCaches = { repository.purgeMemoryCache() }
+        )
     }
 
     override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {}

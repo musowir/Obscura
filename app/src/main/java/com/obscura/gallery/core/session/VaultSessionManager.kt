@@ -193,6 +193,25 @@ object VaultSessionManager {
     }
 
     /**
+     * Coordinates UI-hidden memory trim callbacks with active session state.
+     * While unlocked (e.g. during an exempted system document picker or background import),
+     * only volatile UI caches such as decoded thumbnails may be evicted; closing the catalog
+     * database or wiping key buffers happens strictly on lock or when already locked.
+     */
+    fun onTrimMemory(
+        uiHiddenOrHigher: Boolean,
+        evictVolatileUiCaches: () -> Unit,
+        purgeLockedCaches: () -> Unit
+    ) {
+        if (!uiHiddenOrHigher) return
+        if (_isUnlocked.value) {
+            evictVolatileUiCaches()
+        } else {
+            purgeLockedCaches()
+        }
+    }
+
+    /**
      * Returns true if the vault should auto-lock based on idle elapsed time.
      */
     fun shouldAutoLock(timeoutSeconds: Int): Boolean {

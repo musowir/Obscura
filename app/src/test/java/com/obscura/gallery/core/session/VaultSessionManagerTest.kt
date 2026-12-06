@@ -220,4 +220,44 @@ class VaultSessionManagerTest {
         // Non-zero timeout should not auto-lock immediately
         assertFalse(VaultSessionManager.shouldAutoLock(300))
     }
+
+    @Test
+    fun testTrimMemoryUiHiddenWhileUnlockedWithPickerExemptionEvictsUiCacheOnly() {
+        val rawVmk = generateRandomBytes(32)
+        VaultSessionManager.unlock(rawVmk)
+        val pickerExemption = VaultSessionManager.acquireExemption(ExemptionType.SYSTEM_PICKER)
+
+        var volatileEvicted = 0
+        var lockedPurged = 0
+
+        // Below threshold: neither path runs
+        VaultSessionManager.onTrimMemory(
+            uiHiddenOrHigher = false,
+            evictVolatileUiCaches = { volatileEvicted++ },
+            purgeLockedCaches = { lockedPurged++ }
+        )
+        assertEquals(0, volatileEvicted)
+        assertEquals(0, lockedPurged)
+
+        // UI hidden during system picker: evict volatile thumbnail cache only; never purge DB/keys
+        VaultSessionManager.onTrimMemory(
+            uiHiddenOrHigher = true,
+            evictVolatileUiCaches = { volatileEvicted++ },
+            purgeLockedCaches = { lockedPurged++ }
+        )
+        assertEquals(1, volatileEvicted)
+        assertEquals(0, lockedPurged)
+        assertTrue("Unlocked session must stay active after UI_HIDDEN trim", VaultSessionManager.isUnlocked.value)
+
+        // After lock: full purge runs on trim memory
+        pickerExemption.release()
+        VaultSessionManager.lock(force = true)
+        VaultSessionManager.onTrimMemory(
+            uiHiddenOrHigher = true,
+            evictVolatileUiCaches = { volatileEvicted++ },
+            purgeLockedCaches = { lockedPurged++ }
+        )
+        assertEquals(1, volatileEvicted)
+        assertEquals(1, lockedPurged)
+    }
 }

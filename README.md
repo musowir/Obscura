@@ -52,4 +52,10 @@ bash tools/release_check.sh
 
 # Run leak audit scanner test harness
 bash tools/test_leak_audit.sh
+
+# Install strict commit hooks and verify commit policy
+bash tools/install_hooks.sh
+bash tools/validate_commit.sh --all
 ```
+
+See [docs/COMMIT_RULES.md](docs/COMMIT_RULES.md) for the enforced commit format, scope rules, and trailer requirements.

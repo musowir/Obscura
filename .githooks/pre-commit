@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Obscura strict pre-commit hook: block sensitive files, binaries, and forbidden permissions.
+staged=$(git diff --cached --name-only --diff-filter=ACM)
+if [ -z "$staged" ]; then
+    exit 0
+fi
+
+fail=0
+while IFS= read -r path; do
+    case "$path" in
+        *.apk|*.aab|*.jks|*.keystore|*.p12|*.pfx|*.pem|*.key|.env|.env.*|*google-services.json)
+            echo "ERROR: Forbidden binary/secret artifact staged: $path" >&2
+            fail=1
+            ;;
+        *.db|*.sqlite|*.sqlite3)
+            echo "ERROR: Database binary artifact must not be committed: $path" >&2
+            fail=1
+            ;;
+    esac
+done <<< "$staged"
+
+if echo "$staged" | grep -qx "app/src/main/AndroidManifest.xml"; then
+    if git show :app/src/main/AndroidManifest.xml | grep -v "<!--" | grep -q "android.permission.INTERNET"; then
+        echo "ERROR: android.permission.INTERNET is forbidden in app/src/main/AndroidManifest.xml" >&2
+        fail=1
+    fi
+fi
+
+if [ "$fail" -ne 0 ]; then
+    echo "[pre-commit] Blocked unsafe staged changes. See docs/COMMIT_RULES.md." >&2
+    exit 1
+fi
+exit 0

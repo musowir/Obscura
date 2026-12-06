@@ -90,6 +90,7 @@ import androidx.lifecycle.lifecycleScope
 import com.obscura.gallery.R
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import com.obscura.gallery.core.keystore.BiometricAuthHelper
 import com.obscura.gallery.core.keystore.KeystoreManager
 import com.obscura.gallery.core.session.VaultSessionManager
@@ -123,6 +124,7 @@ import com.obscura.gallery.ui.screens.upgrade.LegacyUpgradePrompt
 import com.obscura.gallery.ui.screens.viewer.MediaViewerScreen
 import com.obscura.gallery.util.DebugLogger
 import com.obscura.gallery.util.LauncherAliasManager
+import com.obscura.gallery.util.MediaStoreDeleteHelper
 import com.obscura.gallery.util.ScreenSecurityHelper
 import kotlin.coroutines.cancellation.CancellationException
 
@@ -170,7 +172,8 @@ class MainActivity : FragmentActivity() {
         if (result.resultCode == Activity.RESULT_OK) {
             DebugLogger.i("MainActivity", "Original media removed from system gallery after verified import")
         } else {
-            DebugLogger.d("MainActivity", "Original deletion skipped/cancelled: resultCode=${result.resultCode}")
+            DebugLogger.i("MainActivity", "Original deletion skipped/cancelled: resultCode=${result.resultCode}")
+            galleryViewModel.notifyOriginalsKept()
         }
     }
 
@@ -299,35 +302,96 @@ class MainActivity : FragmentActivity() {
                     }
 
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                        val mediaStoreUris = mutableListOf<android.net.Uri>()
-                        for (uri in uris) {
-                            try {
-                                MediaStore.createDeleteRequest(contentResolver, listOf(uri))
-                                mediaStoreUris.add(uri)
-                            } catch (_: Exception) {
-                                // Try SAF document delete if it was picked via OpenMultipleDocuments
-                                try {
+                        val (mediaStoreUris, safDeletedCount, skippedCount) = withContext(Dispatchers.IO) {
+                            val resolved = mutableListOf<android.net.Uri>()
+                            var safDeleted = 0
+                            var skipped = 0
+                            for (uri in uris) {
+                                val mimeType = try {
+                                    contentResolver.getType(uri)
+                                } catch (_: Exception) {
+                                    null
+                                }
+                                val docId = try {
                                     if (DocumentsContract.isDocumentUri(this@MainActivity, uri)) {
-                                        DocumentsContract.deleteDocument(contentResolver, uri)
-                                    }
+                                        DocumentsContract.getDocumentId(uri)
+                                    } else null
+                                } catch (_: Exception) {
+                                    null
+                                }
+
+                                val candidates = linkedSetOf<android.net.Uri>()
+                                if (MediaStoreDeleteHelper.isCanonicalMediaStoreUri(uri.toString())) {
+                                    candidates.add(uri)
+                                }
+                                try {
+                                    MediaStore.getMediaUri(this@MainActivity, uri)?.let { candidates.add(it) }
                                 } catch (_: Exception) {}
+                                candidates.addAll(
+                                    MediaStoreDeleteHelper.resolveCandidateMediaStoreUris(uri, mimeType, docId)
+                                )
+
+                                var matchedUri: android.net.Uri? = null
+                                var lastErr: String? = null
+                                for (candidate in candidates) {
+                                    try {
+                                        MediaStore.createDeleteRequest(contentResolver, listOf(candidate))
+                                        matchedUri = candidate
+                                        break
+                                    } catch (e: Exception) {
+                                        lastErr = "${candidate}: ${e.javaClass.simpleName}: ${e.message}"
+                                    }
+                                }
+
+                                if (matchedUri != null) {
+                                    resolved.add(matchedUri)
+                                } else {
+                                    var deletedSaf = false
+                                    if (docId != null && uri.authority != MediaStoreDeleteHelper.MEDIA_DOCUMENTS_AUTHORITY) {
+                                        try {
+                                            deletedSaf = DocumentsContract.deleteDocument(contentResolver, uri)
+                                        } catch (e: Exception) {
+                                            lastErr = "${uri}: ${e.javaClass.simpleName}: ${e.message}"
+                                        }
+                                    }
+                                    if (deletedSaf) {
+                                        safDeleted++
+                                    } else {
+                                        skipped++
+                                        DebugLogger.w(
+                                            "MainActivity",
+                                            "Move mode could not resolve deletable original for $uri (${lastErr ?: "no candidates"})"
+                                        )
+                                    }
+                                }
                             }
+                            Triple(resolved, safDeleted, skipped)
                         }
 
                         if (mediaStoreUris.isNotEmpty()) {
                             try {
                                 VaultSession.isPickerActive = true
                                 val pendingIntent = MediaStore.createDeleteRequest(contentResolver, mediaStoreUris)
+                                DebugLogger.i(
+                                    "MainActivity",
+                                    "Launching MediaStore delete request for ${mediaStoreUris.size} original(s)"
+                                )
                                 deleteOriginalsLauncher.launch(
                                     IntentSenderRequest.Builder(pendingIntent.intentSender).build()
                                 )
                             } catch (e: Exception) {
                                 VaultSession.isPickerActive = false
                                 galleryViewModel.clearUrisPendingDeletion()
+                                galleryViewModel.notifyOriginalsNotRemoved()
                                 DebugLogger.w("MainActivity", "Could not launch delete request: ${e.message}")
                             }
                         } else {
                             galleryViewModel.clearUrisPendingDeletion()
+                            if (skippedCount > 0 && safDeletedCount == 0) {
+                                galleryViewModel.notifyOriginalsNotRemoved()
+                            } else if (safDeletedCount > 0) {
+                                DebugLogger.i("MainActivity", "Removed $safDeletedCount SAF original(s) after verified import")
+                            }
                         }
                     } else {
                         lifecycleScope.launch(Dispatchers.IO) {

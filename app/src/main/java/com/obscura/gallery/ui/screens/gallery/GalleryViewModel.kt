@@ -110,6 +110,14 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
         _urisPendingDeletion.value = null
     }
 
+    fun notifyOriginalsKept() {
+        _importMessage.value = "Imported to Obscura; originals kept in system gallery"
+    }
+
+    fun notifyOriginalsNotRemoved() {
+        _importMessage.value = "Imported to Obscura; originals could not be removed from this source"
+    }
+
     val isSelectionMode: StateFlow<Boolean> = _selectedMediaIds
         .map { it.isNotEmpty() }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
@@ -250,6 +258,7 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
                         outcome.totalCount
                     )
                     if (preferences.isMoveModeEnabled && outcome.importedUris.isNotEmpty()) {
+                        DebugLogger.i("GalleryVM", "Requesting original removal for ${outcome.importedUris.size} imported URIs")
                         _urisPendingDeletion.value = outcome.importedUris
                     }
                 } else if (!pendingNotice.isNullOrBlank()) {
@@ -259,6 +268,7 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
                     _importMessage.value =
                         "Moved ${outcome.importedCount} item${if (outcome.importedCount == 1) "" else "s"} to Obscura$errSuffix"
                     if (preferences.isMoveModeEnabled && outcome.importedUris.isNotEmpty()) {
+                        DebugLogger.i("GalleryVM", "Requesting original removal for ${outcome.importedUris.size} imported URIs")
                         _urisPendingDeletion.value = outcome.importedUris
                     }
                 } else if (outcome?.firstError != null) {

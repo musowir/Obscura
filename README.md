@@ -42,10 +42,10 @@ Obscura is an offline-only encrypted photo and video vault for Android built wit
 
 ```bash
 # Run JVM unit tests (includes 400,000-input fuzz suite and OOM tests)
-./gradlew testDebugUnitTest --offline
+sh gradlew testDebugUnitTest --offline
 
 # Build debug, androidTest, lint, and minified release artifacts
-./gradlew lintDebug assembleDebug compileDebugAndroidTestKotlin assembleRelease --offline
+sh gradlew lintDebug assembleDebug compileDebugAndroidTestKotlin assembleRelease --offline
 
 # Run release manifest & security log audit
 bash tools/release_check.sh
